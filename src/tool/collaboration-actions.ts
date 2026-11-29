@@ -1,5 +1,6 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
+import { dataNonce, frameData } from "../envelope.js";
 import { listFindingsForRun } from "../ledger/findings.js";
 import { requireParam, requireText } from "../ledger/files.js";
 import { collaborationState, openMessages, projectCollaboration } from "../ledger/collaboration.js";
@@ -12,6 +13,26 @@ import { resourceTransition } from "./resource-contract.js";
 import type { HordeToolParams } from "./params.js";
 
 export const COLLABORATION_ACTIONS = new Set(["inbox", "message", "ack", "respond", "resolve", "defer", "attach", "review", "reattest", "artifact", "resource-state", "collaboration", "inspect"]);
+
+/** Peer-authored free-text fields in the read-action output; their values are framed as data. */
+const PEER_BODY_FIELDS = new Set(["text", "response", "resolution"]);
+
+/**
+ * Recursively frame the peer-authored body fields of a read-action result, leaving ids, states,
+ * hashes, revisions and every other field untouched so the output stays valid JSON (#55).
+ */
+function frameBodies(value: unknown, nonce: string): unknown {
+  if (Array.isArray(value)) return value.map((entry) => frameBodies(entry, nonce));
+  if (value && typeof value === "object") {
+    const out: Record<string, unknown> = {};
+    for (const [key, entry] of Object.entries(value)) {
+      out[key] =
+        PEER_BODY_FIELDS.has(key) && typeof entry === "string" ? frameData(entry, nonce) : frameBodies(entry, nonce);
+    }
+    return out;
+  }
+  return value;
+}
 interface CollaborationCommand {
   ctx: EventContext;
   state: CollaborationState;
@@ -349,7 +370,9 @@ export async function runCollaborationAction(ctx: EventContext, rawParams: Horde
     const target = message ? responseSubject({ ctx, state, params, seq: state.seq }, message) : params.target;
     const value = params.action === "inbox" ? openMessages(state).filter((m) => m.to === ctx.actor || m.sender === ctx.actor)
       : params.action === "inspect" ? { ...inspectRecord(ctx, state, requireParam(target, "target", params.action), params.detail), ...(message ? { message } : {}) } : collaborationView(state, params);
-    return { text: JSON.stringify(value) };
+    // Frame the peer-authored body fields so the reader treats them as data; ids, states, hashes
+    // and revisions keep their own unframed fields, and the output stays valid JSON (#55).
+    return { text: JSON.stringify(frameBodies(value, dataNonce())) };
   }
   const event = await transactEvent({ ...ctx, inputHash: hashText(JSON.stringify(params)) }, params.action, (events, seq) => {
     try {
