@@ -4,6 +4,14 @@ Notable changes to agent-horde. The format follows Keep a Changelog; versions fo
 
 ## [Unreleased]
 
+### Added
+
+- Filing a finding that cites two or more of the same strong entities (host, address, URL, hash,
+  bug id, AS number, date) as an existing finding under a different concern now surfaces an
+  advisory naming that finding, so the owner can extend it with a delta instead of splitting the
+  evidence across concerns. Advisory only; same-concern overlap is still handled by duplicate
+  detection, and a declared delta is not flagged (#37).
+
 ## [0.6.0] - 2026-11-27
 
 ### Changed
