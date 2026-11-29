@@ -129,6 +129,25 @@ export function repairDemand(queue: PeerMessage[]): number {
   return Math.max(1, checks);
 }
 
+/**
+ * The final step of the critical path: a re-validation of the run's answer. While such an attempt
+ * is still queued, one token-and-time floor is held back from the attempts ahead of it, so a
+ * lower-priority repair cannot spend the budget the last reattestation needs to clear acceptance.
+ */
+export function isRevalidation(queue: PeerMessage[]): boolean {
+  return queue.some((m) => m.target === "answer");
+}
+
+/**
+ * Floors to hold back from the attempt about to run: one while an answer re-validation is still
+ * queued behind a lower-priority attempt, none when the re-validation is itself next or none is
+ * queued. `next` is the queue about to be funded; `pending` is every queue still waiting.
+ */
+export function reserveRevalidationFloors(next: PeerMessage[], pending: PeerMessage[][]): number {
+  if (isRevalidation(next)) return 0;
+  return pending.some((queue) => isRevalidation(queue)) ? 1 : 0;
+}
+
 /** The reservation a share is cut from: every pending unit plus up to two correction/recheck turns. */
 function reservedUnits(pendingUnits: number, laterRounds: number): number {
   return Math.max(1, pendingUnits) + Math.min(2, Math.max(0, laterRounds));
@@ -201,7 +220,7 @@ export function repairBudget(demands: number[], floors: RepairFloors, rounds: nu
   };
 }
 
-type SkipReason = "insufficient-budget" | "insufficient-time" | "run-budget";
+type SkipReason = "insufficient-budget" | "insufficient-time" | "run-budget" | "revalidation-reserved";
 
 async function recordSkipped(phase: RepairPhase, pending: MemberState[], reason: SkipReason, detail: Record<string, number>): Promise<void> {
   const { run } = phase.launch;
@@ -388,18 +407,36 @@ async function runRepairRounds(launch: RunLaunch, begin: (budget: RepairBudget) 
         await begin(budget);
         return;
       }
-      const remaining = budget.tokens - (run.repairTokens ?? 0);
+      // Hold back one floor for a still-queued answer re-validation, so an attempt ahead of it
+      // cannot leave the critical path's last reattestation unfunded. When the re-validation is
+      // itself the next attempt, nothing is reserved.
+      const reserveForReval = reserveRevalidationFloors(next.queue, pending.map((entry) => entry.queue));
+      const reserveTokens = reserveForReval * phase.floors.tokens;
+      const reserveMs = reserveForReval * phase.floors.ms;
+      const remaining = budget.tokens - (run.repairTokens ?? 0) - reserveTokens;
       const laterRounds = rounds - round - 1;
       const tokens = repairAllowance(repairShare(remaining, pendingUnits, laterRounds, units), remaining, phase.floors.tokens);
       if (tokens === undefined) {
+        // When the shortfall is only the reserved floor, skip this lower-priority member and move
+        // on; the reserved budget waits for the re-validation. Otherwise the budget is spent.
+        if (reserveForReval) {
+          await recordSkipped(phase, [next.member], "revalidation-reserved", { remaining, floor: phase.floors.tokens });
+          handed.set(next.member.name, new Map(next.queue.map((m) => [m.id, threadSignature(m)])));
+          continue;
+        }
         await begin(budget);
         await recordSkipped(phase, unserved, "insufficient-budget", { remaining, floor: phase.floors.tokens });
         return;
       }
-      const remainingMs = Math.max(0, deadline - Date.now());
+      const remainingMs = Math.max(0, deadline - Date.now() - reserveMs);
       const fundable = Math.floor(remaining / Math.max(1, phase.floors.tokens));
       const ms = repairAllowance(repairTimeShare(remainingMs, pendingUnits, laterRounds, fundable, units), remainingMs, phase.floors.ms);
       if (ms === undefined || ms < 1) {
+        if (reserveForReval) {
+          await recordSkipped(phase, [next.member], "revalidation-reserved", { remainingMs, floorMs: phase.floors.ms });
+          handed.set(next.member.name, new Map(next.queue.map((m) => [m.id, threadSignature(m)])));
+          continue;
+        }
         await begin(budget);
         await recordSkipped(phase, unserved, "insufficient-time", { remainingMs, floorMs: phase.floors.ms });
         return;
