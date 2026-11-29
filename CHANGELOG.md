@@ -21,6 +21,11 @@ Notable changes to agent-horde. The format follows Keep a Changelog; versions fo
 
 ### Fixed
 
+- Once the answer is validated, the repair scheduler closes the confirmation responses it leaves
+  behind instead of respawning their senders to acknowledge a response that changed nothing. A
+  thread that demands a revision, one still awaiting its recipient, or a response bound to a
+  different revision is left for a worker; the closed threads' reviews are already recorded, so
+  acceptance is unchanged (#103).
 - A repair attempt that is stopped no longer relabels a completed discovery session. The report
   shows the discovery as completed with its summary and the repair attempt as stopped separately,
   instead of presenting the member as killed with no summary. A snapshot of the discovery session

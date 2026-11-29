@@ -2,7 +2,8 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 import { randomUUID } from "node:crypto";
 import { inboxFor } from "../tool/inbox.js";
-import type { PeerMessage } from "../ledger/collaboration.js";
+import { collaborationState, openMessages } from "../ledger/collaboration.js";
+import type { CollaborationState, PeerMessage } from "../ledger/collaboration.js";
 import { recordEvent } from "../ledger/events.js";
 import type { EventContext } from "../ledger/events.js";
 import { recordPhase } from "./lifecycle.js";
@@ -136,6 +137,50 @@ export function repairDemand(queue: PeerMessage[]): number {
  */
 export function isRevalidation(queue: PeerMessage[]): boolean {
   return queue.some((m) => m.target === "answer");
+}
+
+/**
+ * Threads the scheduler can close without spawning a worker, once the answer is validated. A
+ * confirmation response binds to the proposal revision it confirms (`responseRevision`), so a
+ * non-blocking response at the validated revision is an acknowledgment awaiting closure, not work:
+ * the review it carried is already recorded in the ledger and closing the thread does not touch
+ * acceptance. A blocking thread (a revision is demanded), a thread still awaiting its recipient's
+ * response, or a response bound to a different revision is left for a worker to handle (#103).
+ */
+export function bookkeepingClosures(
+  state: CollaborationState,
+  solvedRevision: string | undefined,
+): PeerMessage[] {
+  if (!solvedRevision) return [];
+  return openMessages(state).filter(
+    (m) => m.state === "responded" && !m.blocking && m.responseRevision === solvedRevision,
+  );
+}
+
+/**
+ * Resolve the bookkeeping threads a validated answer leaves behind, so the scheduler does not
+ * respawn their senders to acknowledge a response that changed nothing. Skipped on a forced stop,
+ * which retains unresolved debt. Returns the number of threads closed.
+ */
+async function closeConfirmedBookkeeping(phase: RepairPhase): Promise<number> {
+  const { run } = phase.launch;
+  if (!run.solved || !run.solvedValidatedBy || stopReason(phase.launch)) return 0;
+  const closeable = bookkeepingClosures(collaborationState(run.hordeDir, run.id), run.solved.revision);
+  const ctx: EventContext = { hordeDir: run.hordeDir, runId: run.id, actor: "parent", attempt: "scheduler" };
+  for (const m of closeable) {
+    await recordEvent(ctx, "repair-closed", {
+      payload: {
+        transition: {
+          id: m.id,
+          state: "resolved",
+          text: "Closed by the scheduler: a response at the validated answer revision needs no repair worker.",
+        },
+        reason: "answer-confirmed",
+      },
+      parents: [m.id],
+    });
+  }
+  return closeable.length;
 }
 
 /**
@@ -386,6 +431,9 @@ async function runRepairRounds(launch: RunLaunch, begin: (budget: RepairBudget) 
   if (rounds === 0 || stopReason(launch)) return;
   const phase: RepairPhase = { launch, floors: repairFloors(), stalled: new Map() };
   await scheduleCollaboration(launch, { settleMs: 0, liveOnly: false });
+  // Close the acknowledgments a validated answer leaves behind before sizing the budget, so they
+  // neither fund an attempt nor make their sender eligible for one.
+  await closeConfirmedBookkeeping(phase);
   const budget = repairBudget(eligibleMembers(phase).map((entry) => repairDemand(entry.queue)), phase.floors, rounds);
   if (budget.queued === 0) return;
   const deadline = Date.now() + budget.ms;
@@ -393,6 +441,9 @@ async function runRepairRounds(launch: RunLaunch, begin: (budget: RepairBudget) 
   for (let round = 0; round < rounds; round++) {
     if (exhausted()) return;
     if (round > 0) await scheduleCollaboration(launch, { settleMs: 0, liveOnly: false });
+    // A worker that responded last round may have left a confirmation awaiting closure; close it
+    // here rather than respawn its sender to acknowledge it.
+    if (round > 0) await closeConfirmedBookkeeping(phase);
     // One attempt per member per round, picked in priority order re-read before each attempt:
     // a thread that became blocking during an attempt moves its recipient ahead of the
     // administrative queues that were ordered first at round start.
