@@ -252,6 +252,9 @@ async function repairMember(phase: RepairPhase, member: MemberState, ms: number,
   const queue = queueFor(phase, member);
   if (!queue.length || stopReason(launch) || member.stoppedBy !== undefined) return;
   const prior = { turns: member.turns, toolCalls: member.toolCalls, usage: { ...member.usage }, startedAt: member.startedAt };
+  // Snapshot the discovery session before the first repair overwrites it, so a killed repair
+  // attempt does not relabel a completed discovery in the report.
+  member.discovery ??= { finalText: member.finalText, endCause: member.endCause, summaryIncomplete: member.summaryIncomplete };
   resetMemberState(member);
   member.repairs = (member.repairs ?? 0) + 1;
   member.repairStopReason = undefined;

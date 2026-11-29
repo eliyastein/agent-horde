@@ -12,6 +12,13 @@ Notable changes to agent-horde. The format follows Keep a Changelog; versions fo
   evidence across concerns. Advisory only; same-concern overlap is still handled by duplicate
   detection, and a declared delta is not flagged (#37).
 
+### Fixed
+
+- A repair attempt that is stopped no longer relabels a completed discovery session. The report
+  shows the discovery as completed with its summary and the repair attempt as stopped separately,
+  instead of presenting the member as killed with no summary. A snapshot of the discovery session
+  is taken before the first repair attempt resets the member state (#103).
+
 ## [0.6.0] - 2026-11-27
 
 ### Changed

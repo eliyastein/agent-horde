@@ -68,6 +68,12 @@ export interface MemberState {
   partial?: boolean | undefined;
   /** True when the member was killed before producing a complete final summary. */
   summaryIncomplete?: boolean | undefined;
+  /**
+   * The member's state when its discovery session last ended, captured before the first repair
+   * attempt overwrites it. A later repair that is killed must not relabel a completed discovery:
+   * the report reads this to show discovery and repair separately.
+   */
+  discovery?: { finalText: string; endCause?: MemberEndCause | undefined; summaryIncomplete?: boolean | undefined } | undefined;
   /** How many fresh-context sessions replaced this member's earlier ones. */
   resets?: number | undefined;
   /** Fresh sessions an `--until-stop` run gave this member after an earlier one finished. */
