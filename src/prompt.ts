@@ -410,6 +410,46 @@ export function parseReportOutcome(content: string): string | undefined {
   return /^- outcome: (\S+)$/m.exec(content)?.[1];
 }
 
+/** Short human gloss for each recorded run outcome, keyed by the code `runOutcome` emits. */
+const OUTCOME_GLOSS: Record<string, string> = {
+  solved: "the goal was proposed solved and validated by another member",
+  "solved-unvalidated": "a member proposed the goal solved but no other member validated it",
+  "solved-incomplete": "the goal was proposed solved while acceptance stayed incomplete",
+  "solved-contested": "a proposed solve was contested and not resolved",
+  completed: "every member finished; no solve was proposed",
+  "completed-incomplete": "every member finished but acceptance stayed incomplete",
+  stagnated: "members were parked after continuation sessions that added nothing",
+  "stopped-clean": "the user stopped the run and members wound down cleanly",
+  "stopped-hard": "the user stopped the run before members wound down",
+  "canary-failed": "the canary member failed and the run did not proceed",
+};
+
+/** The recorded outcome as a one-line headline: the code in bold plus its gloss. */
+export function outcomeHeadline(outcome: string | undefined): string {
+  if (!outcome) return "**unknown** — the runner recorded no final outcome";
+  const gloss = OUTCOME_GLOSS[outcome];
+  return gloss ? `**${outcome}** — ${gloss}` : `**${outcome}**`;
+}
+
+/**
+ * Lead a generated post-mortem with the recorded run outcome as the official verdict, and
+ * demote the helper's own verdict to an advisory opinion. A generated success claim then cannot
+ * stand as the run's result when the recorded outcome says otherwise (#108).
+ */
+export function reconcilePostmortem(prose: string, outcome: string | undefined): string {
+  const demoted = prose.replace(/^#{2,3}[ \t]+verdict\b.*$/im, "## Audit opinion (advisory)");
+  return [
+    "## Verdict",
+    "",
+    outcomeHeadline(outcome),
+    "",
+    "Recorded by the runner from the final run state. The audit below is an automated opinion;" +
+      " where it differs, the recorded outcome stands.",
+    "",
+    demoted.trim(),
+  ].join("\n");
+}
+
 export function statusCounts(
   members: Array<Pick<MemberState, "status">>,
 ): Record<MemberState["status"], number> {

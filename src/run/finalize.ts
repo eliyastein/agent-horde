@@ -29,7 +29,7 @@ import type { PendingCleanup } from "../ledger/resources.js";
 import { archiveSolved, clearCleanStop, clearSolved, readSolvedState, resolveSolvedState, writeAnswer } from "../ledger/run-signals.js";
 import type { SolvedSignal } from "../ledger/run-signals.js";
 import { childEnv, execPi } from "../member.js";
-import { reportText, runReportMarkdown, summaryMarkdown, totalUsage } from "../prompt.js";
+import { reconcilePostmortem, reportText, runReportMarkdown, summaryMarkdown, totalUsage } from "../prompt.js";
 import { buildRunGraph } from "../run-graph.js";
 import { runGraphMarkdown } from "../run-graph-mermaid.js";
 import type { CleanupStatus, ReportResource, RunReportInput } from "../prompt.js";
@@ -491,6 +491,7 @@ async function producePostmortem(state: HordeState, run: HordeRun, facts: FactEn
     run.postmortem +=
       `\n\n## Consistency notes (automated)\n\n` + unique.map((note) => `- ${note}`).join("\n");
   }
+  run.postmortem = reconcilePostmortem(run.postmortem, run.outcome);
 }
 
 /**
