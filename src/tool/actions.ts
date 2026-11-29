@@ -198,7 +198,7 @@ async function findingAction(ctx: ActionContext): Promise<ActionResult> {
   const text = params.text ?? "";
   validateFindingResourceCitations(hordeDir, runId, text);
   const concern = normalizeConcern(params.concern);
-  const { finding, duplicateOf, corroborationFull, concernAdvisory } = await addFinding(
+  const { finding, duplicateOf, corroborationFull, concernAdvisory, overlapAdvisory } = await addFinding(
     hordeDir,
     runId ?? "",
     member,
@@ -225,7 +225,7 @@ async function findingAction(ctx: ActionContext): Promise<ActionResult> {
       duplicate: true,
     };
   }
-  const advisory = concernAdvisory ? `\nNote: ${concernAdvisory}` : "";
+  const advisory = [concernAdvisory, overlapAdvisory].filter(Boolean).map((note) => `\nNote: ${note}`).join("");
   return { text: `Recorded finding F${finding.id} [${concern}]: ${finding.title}${advisory}${unregisteredHarness(ctx, text)}`, id: finding.id };
 }
 
