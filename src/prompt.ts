@@ -487,25 +487,37 @@ function memberSummarySection(
   if (resets.length > 0) {
     lines.push(`resets: ${resets.length} (${resets.map((reset) => reset.reason).join("; ")})`);
   }
-  if (m.endCause) {
+  // A later repair attempt that was stopped must not relabel a completed discovery: report the two
+  // separately, using the discovery snapshot taken before the first repair reset.
+  const repairKilled = m.discovery?.endCause === "completed" && m.summaryIncomplete === true;
+  if (repairKilled) {
+    lines.push(`end: completed (discovery); repair attempt stopped${m.repairStopReason ? `: ${m.repairStopReason}` : ""}`);
+  } else if (m.endCause) {
     lines.push(`end: ${m.endCause}${m.partial ? " (partial work kept)" : ""}`);
     if (m.repairStopReason) lines.push(`repair stop: ${m.repairStopReason}`);
   }
-  if (m.summaryIncomplete) {
+  if (m.summaryIncomplete && !repairKilled) {
     lines.push("summary: incomplete (member was stopped before finishing)");
   }
   if (m.endCause === "no_work") {
     lines.push("", "(the member made no tool calls and filed nothing; its message is omitted)", "");
     return lines;
   }
-  if (m.status === "failed" || m.status === "stopped") {
+  if ((m.status === "failed" || m.status === "stopped") && !repairKilled) {
     lines.push(`exit code ${m.exitCode ?? "n/a"}`);
     if (m.error) lines.push("", "```", m.error, "```");
+  }
+  const boardPost = memberPosts?.get(m.name)?.trim();
+  if (repairKilled) {
+    const discovery = m.discovery?.finalText.trim() || "";
+    if (discovery) lines.push("", discovery, "");
+    else if (boardPost) lines.push("", "(discovery summary reconstructed from the member's last board post)", "", boardPost, "");
+    else lines.push("", "(discovery completed; summary unavailable)", "");
+    return lines;
   }
   const final = m.summaryIncomplete
     ? (m.draftText?.trim() || m.finalText.trim())
     : (m.finalText.trim() || m.draftText?.trim() || "");
-  const boardPost = memberPosts?.get(m.name)?.trim();
   // A hard-killed member never finished its summary. Prefer its last board post,
   // which is a complete human-readable statement, over a mid-sentence draft.
   if (m.summaryIncomplete) {

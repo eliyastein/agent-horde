@@ -19,6 +19,13 @@ Notable changes to agent-horde. The format follows Keep a Changelog; versions fo
   reattestation. Attempt order is unchanged; the reserved floor waits for the re-validation, and a
   member skipped only for that reservation is recorded with reason `revalidation-reserved` (#90).
 
+### Fixed
+
+- A repair attempt that is stopped no longer relabels a completed discovery session. The report
+  shows the discovery as completed with its summary and the repair attempt as stopped separately,
+  instead of presenting the member as killed with no summary. A snapshot of the discovery session
+  is taken before the first repair attempt resets the member state (#103).
+
 ## [0.6.0] - 2026-11-27
 
 ### Changed
