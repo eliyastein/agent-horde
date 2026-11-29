@@ -29,7 +29,8 @@ import type { PendingCleanup } from "../ledger/resources.js";
 import { archiveSolved, clearCleanStop, clearSolved, readSolvedState, resolveSolvedState, writeAnswer } from "../ledger/run-signals.js";
 import type { SolvedSignal } from "../ledger/run-signals.js";
 import { childEnv, execPi } from "../member.js";
-import { reconcilePostmortem, reportText, runReportMarkdown, summaryMarkdown, totalUsage } from "../prompt.js";
+import { dataNonce } from "../envelope.js";
+import { framedReportSections, reconcilePostmortem, reportText, runReportMarkdown, summaryMarkdown, totalUsage } from "../prompt.js";
 import { buildRunGraph } from "../run-graph.js";
 import { runGraphMarkdown } from "../run-graph-mermaid.js";
 import type { CleanupStatus, ReportResource, RunReportInput } from "../prompt.js";
@@ -568,9 +569,11 @@ function sendReport(state: HordeState, swarm: Swarm, run: HordeRun, ledgers: Run
     safeNotify(run, `horde ${run.id} ${run.stopped ? "stopped" : "finished"} (${run.outcome ?? "finished"})`, "info");
     return;
   }
-  const sections = [reportText(run, ledgers.ideaCounts, ledgers.findings.length, now)];
-  if (run.deliverable) sections.push("## Deliverable", "", run.deliverable);
-  if (run.postmortem) sections.push("## Post-mortem", "", run.postmortem);
+  const sections = framedReportSections(
+    reportText(run, ledgers.ideaCounts, ledgers.findings.length, now),
+    run,
+    dataNonce(),
+  );
   state.pi.sendMessage(
     {
       customType: REPORT_TYPE,

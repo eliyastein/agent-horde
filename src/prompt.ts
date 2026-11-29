@@ -1,3 +1,4 @@
+import { envelopePreamble, frameData } from "./envelope.js";
 import { formatCacheHit, formatClock, formatDateTime, formatElapsed, formatTokens, formatUsd, oneLine, taskHash } from "./format.js";
 import type { BoardEntry } from "./ledger/board.js";
 import type { ClaimEntry } from "./ledger/claims.js";
@@ -691,6 +692,25 @@ export function reportText(
     "then synthesize for the user: deduplicate, rank by verification and support, call out dead",
     "ends and open ideas nobody got to.",
   ].join("\n");
+}
+
+/**
+ * The sections of the parent report message. The report body is parent-computed facts (outcome,
+ * counts, usage, the file list) and stays outside the frame. The merged deliverable and the
+ * post-mortem are model-written, so each is wrapped in a nonce-tagged data frame preceded by one
+ * code-owned preamble, so the parent session reads them as data rather than instructions (#55).
+ */
+export function framedReportSections(
+  reportBody: string,
+  run: { deliverable?: string | undefined; postmortem?: string | undefined },
+  nonce: string,
+): string[] {
+  const sections = [reportBody];
+  const framed: string[] = [];
+  if (run.deliverable) framed.push(`## Deliverable\n\n${frameData(run.deliverable, nonce)}`);
+  if (run.postmortem) framed.push(`## Post-mortem\n\n${frameData(run.postmortem, nonce)}`);
+  if (framed.length > 0) sections.push(envelopePreamble(nonce), ...framed);
+  return sections;
 }
 
 export function memberActivity(m: MemberState): string {
