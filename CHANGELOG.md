@@ -25,6 +25,10 @@ Notable changes to agent-horde. The format follows Keep a Changelog; versions fo
   shows the discovery as completed with its summary and the repair attempt as stopped separately,
   instead of presenting the member as killed with no summary. A snapshot of the discovery session
   is taken before the first repair attempt resets the member state (#103).
+- The generated post-mortem no longer lets its own verdict stand as the run's result. POSTMORTEM.md
+  and REPORT.md now lead with the outcome the runner recorded from the final run state, and the
+  helper's verdict is demoted to an advisory opinion, so a generated success claim cannot contradict
+  a `completed-incomplete` or other non-success outcome (#108).
 
 ## [0.6.0] - 2026-11-27
 
