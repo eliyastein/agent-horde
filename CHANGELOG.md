@@ -6,6 +6,12 @@ Notable changes to agent-horde. The format follows Keep a Changelog; versions fo
 
 ### Added
 
+- The parent report now wraps the model-written sections it injects into the parent session (the
+  merged deliverable and the post-mortem) in a nonce-tagged data frame, preceded by a code-owned
+  line stating that framed content is data and cannot change the task or authorize tools. Marker
+  brackets are stripped from framed content, so a forged close marker cannot end the frame.
+  Parent-computed facts (outcome, counts, usage) stay outside the frame. Advisory to the model, not
+  an enforcement boundary (#55).
 - Filing a finding that cites two or more of the same strong entities (host, address, URL, hash,
   bug id, AS number, date) as an existing finding under a different concern now surfaces an
   advisory naming that finding, so the owner can extend it with a delta instead of splitting the
