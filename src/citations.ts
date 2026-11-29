@@ -1,5 +1,6 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
+import { lateBoardPosts, listBoard } from "./ledger/board.js";
 import { clusterFindings } from "./ledger/clusters.js";
 import { loadCollaborationReport } from "./collaboration-report.js";
 import { collaborationState } from "./ledger/collaboration.js";
@@ -219,8 +220,28 @@ export function reportConsistencyWarnings(
       }
     }
   }
+  // A board post after the last finding, or one that asserts complete coverage, is preserved in
+  // the report but is not in the finding ledger the next session reads, and is not the coverage
+  // the report derives at finalize. Flag it so it is not read as settled (#94 item 6, #95 defect 3).
+  for (const post of lateBoardPosts(run.hordeDir, run.id, findings)) {
+    warnings.add(
+      `board post by ${post.author} after the last finding is in the report but not the finding ledger; convert it to a finding or disregard it`,
+    );
+  }
+  for (const post of listBoard(run.hordeDir)) {
+    if (post.runId !== run.id || !/^member-\d+$/.test(post.author)) continue;
+    if (CODE_COVERAGE_CLAIM.test(post.text)) {
+      warnings.add(
+        `board post by ${post.author} claims complete coverage; coverage is derived at finalize, so treat the claim as unverified prose, not a settled count`,
+      );
+    }
+  }
   return [...warnings];
 }
+
+/** A member board post asserting its own review coverage is complete; the report derives coverage itself. */
+const CODE_COVERAGE_CLAIM =
+  /\b(?:final|complete|full)\s+coverage\b|\b(?:every|all)\s+findings?\s+(?:reviewed|covered|verified)\b/i;
 
 /** Flag F#/T# ids that a generated artifact cites but that do not exist in the ledger. */
 export function ledgerCitationWarnings(

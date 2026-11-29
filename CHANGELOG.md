@@ -21,6 +21,10 @@ Notable changes to agent-horde. The format follows Keep a Changelog; versions fo
 
 ### Fixed
 
+- The consistency warnings now flag a board post that lands after the last finding, and a board
+  post that asserts its own review coverage is complete. Both are preserved in the report but are
+  not in the finding ledger the next session reads, and the second is not the coverage the report
+  derives at finalize, so neither should read as settled (#94, #95).
 - Once the answer is validated, the repair scheduler closes the confirmation responses it leaves
   behind instead of respawning their senders to acknowledge a response that changed nothing. A
   thread that demands a revision, one still awaiting its recipient, or a response bound to a
