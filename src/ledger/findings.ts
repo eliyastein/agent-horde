@@ -7,7 +7,7 @@ import { RUN_HEADING } from "./board.js";
 import { registerConcern } from "./concerns.js";
 import { appendEntry, hordePaths, neutralizeHeadings, requireText, writeFileAtomic } from "./files.js";
 import { withHordeLock } from "./lock.js";
-import { bestTextMatch, stripLeadingId } from "./text-match.js";
+import { bestTextMatch, factAnchors, stripLeadingId } from "./text-match.js";
 
 export async function postFinding(
   hordeDir: string,
@@ -276,6 +276,40 @@ interface AddFindingResult {
   relatedOf?: FindingEntry | undefined;
   /** A newly registered concern resembles an existing one: advisory. */
   concernAdvisory?: string | undefined;
+  /** A finding under a different concern cites the same strong entities: advisory. */
+  overlapAdvisory?: string | undefined;
+}
+
+/** Two strong entities in common is enough signal that two findings may be the same subject. */
+const OVERLAP_MIN_SHARED = 2;
+
+/**
+ * Findings under a *different* concern that cite two or more of the same strong entities (host,
+ * address, URL, hash, bug id, AS number, date) as the draft. Same-concern overlap is already
+ * handled by duplicate detection; this catches the same subject filed under a second concern slug,
+ * so the owner can extend the existing finding instead of splitting the evidence. Superseded
+ * findings are skipped, most-shared first.
+ */
+export function overlappingFindings(
+  draft: FindingDraft,
+  scoped: FindingEntry[],
+): Array<{ id: number; concern: string | undefined; shared: string[] }> {
+  const keys = factAnchors(draft.body);
+  if (keys.size < OVERLAP_MIN_SHARED) return [];
+  const matches = scoped
+    .filter((entry) => entry.supersededBy === undefined)
+    .filter((entry) => !draft.meta.concern || entry.concern !== draft.meta.concern)
+    .map((entry) => ({ id: entry.id, concern: entry.concern, shared: [...factAnchors(entry.body)].filter((k) => keys.has(k)) }))
+    .filter((match) => match.shared.length >= OVERLAP_MIN_SHARED);
+  return matches.sort((a, b) => b.shared.length - a.shared.length);
+}
+
+/** The advisory line for the strongest overlap, or undefined when nothing overlaps. */
+export function overlapAdvisoryFor(draft: FindingDraft, scoped: FindingEntry[]): string | undefined {
+  const top = overlappingFindings(draft, scoped)[0];
+  if (!top) return undefined;
+  const where = top.concern ? ` (concern=${top.concern})` : "";
+  return `F${top.id}${where} already cites ${top.shared.slice(0, 3).join(", ")}; extend it with delta=#F${top.id} or say why this is a distinct finding`;
 }
 
 /** What a new finding is checked and filed with. */
@@ -441,7 +475,9 @@ export async function addFinding(
     // A declared delta is new evidence, so it bypasses duplicate detection.
     const duplicate = meta.deltaOf === undefined && meta.supersedes === undefined ? sameRunDuplicate(scoped, draft) : undefined;
     if (duplicate) return corroborate(findingsPath, content, duplicate, author);
-    return { ...appendFinding(findingsPath, content, all, draft), concernAdvisory };
+    const overlapAdvisory =
+      meta.deltaOf === undefined && meta.supersedes === undefined ? overlapAdvisoryFor(draft, scoped) : undefined;
+    return { ...appendFinding(findingsPath, content, all, draft), concernAdvisory, overlapAdvisory };
   });
 }
 
