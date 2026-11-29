@@ -33,6 +33,10 @@ Notable changes to agent-horde. The format follows Keep a Changelog; versions fo
 
 ### Fixed
 
+- The verifier's own critical/high findings now get a designated backup reviewer (the first
+  non-verifier member), re-spawned if it closes before independently reviewing them. The verifier
+  cannot review what it authored, so without this its load-bearing findings could end the run
+  unverified (#95).
 - The consistency warnings now flag a board post that lands after the last finding, and a board
   post that asserts its own review coverage is complete. Both are preserved in the report but are
   not in the finding ledger the next session reads, and the second is not the coverage the report

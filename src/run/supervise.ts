@@ -116,6 +116,39 @@ export function verificationBacklog(run: HordeRun, member: MemberState): string 
   }
 }
 
+/**
+ * The member that independently reviews the verifier's own findings: the first non-verifier member.
+ * The verifier cannot review what it authored, so without a designated backup its own load-bearing
+ * findings would have no independent reviewer (#95 defect 2).
+ */
+export function backupReviewer(run: HordeRun): string | undefined {
+  if (!run.verifier) return undefined;
+  for (let index = 1; index <= run.count; index++) {
+    const name = `member-${index}`;
+    if (name !== run.verifier) return name;
+  }
+  return undefined;
+}
+
+/**
+ * Symmetric to verificationBacklog: the backup reviewer owes an independent review of the
+ * verifier's own critical/high findings. Routing them to a non-author (and re-spawning the backup
+ * if it closed without doing so) is what keeps the verifier's load-bearing findings from ending
+ * the run unverified. Reuses the "verification backlog" reason so the existing re-spawn prompt and
+ * reset cap apply.
+ */
+export function authorBacklog(run: HordeRun, member: MemberState): string | undefined {
+  if (!run.verifier || member.name !== backupReviewer(run) || member.endCause !== "completed") return undefined;
+  try {
+    const owed = pendingReviewsForMember(run.hordeDir, run.id, member.name)
+      .filter((finding) => finding.author === run.verifier && ["critical", "high"].includes((finding.importance ?? "").toLowerCase()));
+    if (!owed.length) return undefined;
+    return `verification backlog: ${owed.map((finding) => `F${finding.id}`).join(", ")} unreviewed at close`;
+  } catch {
+    return undefined;
+  }
+}
+
 /** Blocking requests addressed to the member that it has not answered and has not been reset for. */
 function owedBlockers(run: HordeRun, member: MemberState): string[] {
   const served = new Set(run.backlogServed ?? []);
@@ -155,6 +188,7 @@ function resetReasonForExit(launch: RunLaunch, member: MemberState): string | un
     : member.resetPending ??
       (RESETTABLE_CAUSES.has(member.endCause ?? "") ? member.endCause : undefined) ??
       verificationBacklog(run, member) ??
+      authorBacklog(run, member) ??
       backlog;
   if (!reason) return run.untilStop && (member.endCause === "completed" || member.endCause === "no_work") ? CONTINUE_REASON : undefined;
   if ((member.resets ?? 0) >= RESET_CAP) {
