@@ -15,6 +15,9 @@ Notable changes to agent-horde. The format follows Keep a Changelog; versions fo
 - The peer feedback delivered to a member at each turn boundary now frames the peer-authored body
   (the request text and any response) in the same nonce-tagged data frame, while the message id,
   kind, routing and state stay outside it (#55).
+- The `inbox`, `inspect` and `collaboration` read actions now frame the peer-authored body fields
+  (`text`, `response`, `resolution`) in their JSON output, leaving ids, states, hashes and
+  revisions as their own unframed fields (#55).
 - Filing a finding that cites two or more of the same strong entities (host, address, URL, hash,
   bug id, AS number, date) as an existing finding under a different concern now surfaces an
   advisory naming that finding, so the owner can extend it with a delta instead of splitting the

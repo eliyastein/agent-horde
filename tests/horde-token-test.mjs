@@ -25,6 +25,8 @@ fs.writeFileSync(path.join(runDir, "TASK.md"), "Members: 3\n");
 await appendRunHeading(hordeDir, runId, "token fixture");
 const ctx = (actor) => ({ hordeDir, runId, actor, attempt: "fixture" });
 const command = async (actor, params) => JSON.parse((await runCollaborationAction(ctx(actor), params)).text);
+// The read actions frame peer-authored body fields (#55); strip the frame to compare the content.
+const unframe = (s) => s.replace(/^⟦horde:data:[0-9a-f]{12}⟧\n/, "").replace(/\n⟦\/horde:data:[0-9a-f]{12}⟧$/, "");
 const long = "full retained observation and method ".repeat(500);
 const f = (await addFinding(hordeDir, runId, "member-1", long, {})).finding;
 const target = `F${f.id}`;
@@ -49,9 +51,9 @@ assert.equal(JSON.parse(receipt).review.unchecked, params.unchecked, "short limi
 assert.equal(compactReceipt(serialized, { ...params, detail: "full" }), serialized);
 assert.equal(compactReceipt("plain legacy result", params), "plain legacy result");
 const event = await command("member-2", { action: "inspect", target: result.eventId });
-assert.equal(event.event.payload.evidenceRecord.text, long.trim());
+assert.equal(unframe(event.event.payload.evidenceRecord.text), long.trim());
 assert.equal(event.event.payload.review.checked, long.trim());
-assert.equal((await command("member-2", { action: "inspect", target: result.review.id })).review.text, long.trim());
+assert.equal(unframe((await command("member-2", { action: "inspect", target: result.review.id })).review.text), long.trim());
 
 // Rejection remains atomic and retains the entire rejected input.
 await assert.rejects(command("member-1", { ...params, requestId: "self" }), /independent review/);
@@ -97,5 +99,5 @@ const written = await tool.execute("model-write", { action: "attach", target, te
 const compact = JSON.parse(written.content[0].text);
 assert.equal(compact.evidenceRecord.text.stored, true);
 const fetched = await tool.execute("model-read", { action: "inspect", target: compact.eventId });
-assert.equal(JSON.parse(fetched.content[0].text).event.payload.evidenceRecord.text, long.trim());
+assert.equal(unframe(JSON.parse(fetched.content[0].text).event.payload.evidenceRecord.text), long.trim());
 console.log(`PASS: horde-token-test; long-write receipt ${serialized.length} -> ${receipt.length} characters, full evidence retained (${cwd})`);
