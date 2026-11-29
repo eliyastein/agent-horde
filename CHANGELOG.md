@@ -4,6 +4,13 @@ Notable changes to agent-horde. The format follows Keep a Changelog; versions fo
 
 ## [Unreleased]
 
+### Changed
+
+- The repair phase holds back one token-and-time floor while an answer re-validation is still
+  queued, so a lower-priority repair cannot spend the budget the critical path needs for its last
+  reattestation. Attempt order is unchanged; the reserved floor waits for the re-validation, and a
+  member skipped only for that reservation is recorded with reason `revalidation-reserved` (#90).
+
 ## [0.6.0] - 2026-11-27
 
 ### Changed
