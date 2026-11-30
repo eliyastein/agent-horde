@@ -50,6 +50,12 @@ fs.writeFileSync(
     "### 00:02:20 member-6",
     "SOLVED proposed by member-6: five chains reach an impact class; another member must validate.",
     "",
+    "### 00:02:30 member-7",
+    "#19 ruled out with evidence T30 (settled); the group-join path is inert.",
+    "",
+    "### 00:02:40 member-8",
+    "#18 done -> F25 (low); baseline unchanged, nothing new to re-review.",
+    "",
     "### 00:03:00 parent",
     "a parent notice, not a member result",
     "",
@@ -77,5 +83,7 @@ assert.doesNotMatch(joined, /board post by member-4 claims complete coverage/, "
 // and is not flagged as an orphaned result.
 assert.doesNotMatch(joined, /board post by member-5 after the last finding/, "a late post citing V#/Q#/E# records is not flagged");
 assert.doesNotMatch(joined, /board post by member-6 after the last finding/, "a solve-lifecycle board post is not flagged");
+assert.doesNotMatch(joined, /board post by member-7 after the last finding/, "an idea-closure note citing an idea and a fact is not flagged");
+assert.doesNotMatch(joined, /board post by member-8 after the last finding/, "an idea-done note citing a finding is not flagged");
 
 console.log("PASS: horde-consistency-board-posts-test");

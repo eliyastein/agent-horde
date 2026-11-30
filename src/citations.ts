@@ -221,9 +221,9 @@ export function reportConsistencyWarnings(
     }
   }
   // A board post after the last finding that introduces an unrecorded result is preserved in the
-  // report but not in the finding ledger the next session reads. Flag only that: a post that maps
-  // to a recorded review/challenge/evidence record (V#/Q#/E#) or is a solve-lifecycle note belongs
-  // where it is and is not an orphaned result (#94 item 6; the suppression is #117).
+  // report but not in the finding ledger the next session reads. Flag only that: a post that cites
+  // any ledger record (V/Q/E/F/T/A/I/R# or an idea #n) or is a solve-lifecycle note is narration of
+  // recorded work, not an orphaned result (#94 item 6; the suppression is #117).
   for (const post of lateBoardPosts(run.hordeDir, run.id, findings)) {
     if (RECORD_REFERENCE.test(post.text) || SOLVE_LIFECYCLE_NOTE.test(post.text)) continue;
     warnings.add(
@@ -245,8 +245,12 @@ export function reportConsistencyWarnings(
 const CODE_COVERAGE_CLAIM =
   /\b(?:final|complete|full)\s+coverage\b|\b(?:every|all)\s+findings?\s+(?:reviewed|covered|verified)\b/i;
 
-/** A late post that cites a recorded review/challenge/evidence record is narration of that record, not an orphaned result. */
-const RECORD_REFERENCE = /\b[VQE]\d+\b/;
+/**
+ * A late post that cites any ledger record - a review/challenge/evidence/finding/fact/artifact/idea
+ * or resource (V/Q/E/F/T/A/I/R#), or an idea by its `#n` shorthand - is narration of recorded work,
+ * not an orphaned result. The warning fires only on a late post with no such reference at all.
+ */
+const RECORD_REFERENCE = /\b[VQEFTAIR]\d+\b|#\d+\b/;
 
 /** The generated board text for a solve, confirmation, or contest: lifecycle coordination, not a result. */
 const SOLVE_LIFECYCLE_NOTE = /^(?:SOLVED proposed by |(?:also )?validated SOLVED:|contested SOLVED:)/;
