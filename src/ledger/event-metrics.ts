@@ -5,13 +5,25 @@ export interface SolvedConfirmations {
   credited: string[];
   /** Members who confirmed the same proposal after the credited one; their text is in the event. */
   additional: string[];
+  /** Members whose confirm-solved was bound to a now-superseded answer revision. */
+  stale: string[];
 }
 
 /** The report names every member that confirmed the proposal, not only the one credited. */
-export function solvedConfirmations(events: HordeEvent[]): SolvedConfirmations {
-  const out: SolvedConfirmations = { credited: [], additional: [] };
+/**
+ * `currentRevision` is the answer revision the run settled on. A confirm-solved bound to a
+ * different (superseded) revision is reported as stale rather than credited, so the confirmation
+ * count cannot disagree with the `solved:` line when a later proposal dropped the validation (#118).
+ */
+export function solvedConfirmations(events: HordeEvent[], currentRevision?: string): SolvedConfirmations {
+  const out: SolvedConfirmations = { credited: [], additional: [], stale: [] };
   for (const event of events) {
     if (event.action !== "confirm-solved" || event.outcome === "rejected" || event.outcome === "intent") continue;
+    const input = event.payload.input as { revision?: unknown } | undefined;
+    if (currentRevision !== undefined && typeof input?.revision === "string" && input.revision !== currentRevision) {
+      out.stale.push(event.actor);
+      continue;
+    }
     const result = event.payload.result as { confirmation?: unknown } | undefined;
     if (event.outcome === "applied" && result?.confirmation !== "additional") out.credited.push(event.actor);
     else out.additional.push(event.actor);
