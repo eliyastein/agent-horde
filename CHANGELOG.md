@@ -4,6 +4,13 @@ Notable changes to agent-horde. The format follows Keep a Changelog; versions fo
 
 ## [Unreleased]
 
+### Fixed
+
+- The report no longer states a solve is both unvalidated and confirmed. A confirm-solved bound to
+  an answer revision the run later superseded is reported as `confirm-solved (stale)` rather than
+  credited, so the confirmation line cannot contradict the `solved:` line when a later proposal
+  dropped the validation (#118).
+
 ## [0.7.0] - 2026-11-29
 
 ### Added

@@ -188,7 +188,7 @@ const fileFinding = async (runId, author, text, n) =>
   assert.equal(absorbedEvent.payload.result.id, added.id);
   assert.equal(settled("confirm-solved", "member-2").outcome, "applied");
   assert.equal(settled("confirm-solved", "member-3").outcome, "applied", "a later confirmation is a record, not a no-op");
-  assert.deepEqual(metrics.solvedConfirmations(log), { credited: ["member-2"], additional: ["member-3"] });
+  assert.deepEqual(metrics.solvedConfirmations(log), { credited: ["member-2"], additional: ["member-3"], stale: [] });
   assert.equal(metrics.ideaCreationCount(log), 1);
   assert.deepEqual(metrics.absorbedIdeaCreations(log), [{ id: added.id, count: 1 }]);
   // The graph draws a repeat as a marker pointing at what it repeated, not as a refusal.

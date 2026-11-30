@@ -409,7 +409,7 @@ function writeRunReports(
   const reportInput: RunReport = {
     ...run,
     outcome,
-    solvedConfirmations: solvedConfirmations(events),
+    solvedConfirmations: solvedConfirmations(events, run.solved?.revision),
     ideaCreations: { created: ideaCreationCount(events), absorbed: absorbedIdeaCreations(events) },
     scopedReviews: reviewState.reviews,
     reviewMessages: reviewState.messages,

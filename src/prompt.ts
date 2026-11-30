@@ -773,7 +773,7 @@ export interface RunReportInput extends RunSummaryInput {
   /** Shared resources claimed during the run, with the non-owners whose records cite each one. */
   resources?: ReportResource[] | undefined;
   /** Members credited with validating the proposal, and those who confirmed it after that. */
-  solvedConfirmations?: { credited: string[]; additional: string[] } | undefined;
+  solvedConfirmations?: { credited: string[]; additional: string[]; stale: string[] } | undefined;
   /** Idea creations this run made, and the ones dedup folded into an existing idea. */
   ideaCreations?: { created: number; absorbed: Array<{ id: number; count: number }> } | undefined;
   /** Set when a member reported the goal answered. */
@@ -845,9 +845,14 @@ function artifactDiagnosis(input: RunReportInput): string[] {
       `- solved: ${input.solved.member} proposed the goal answered (${how}): ${oneLine(input.solved.text, 200)}`,
     );
     if (input.solvedConfirmations) {
-      const { credited, additional } = input.solvedConfirmations;
+      const { credited, additional, stale } = input.solvedConfirmations;
       const also = additional.length ? `; also confirmed by ${additional.join(", ")}` : "";
       lines.push(`- confirm-solved: ${credited.length ? `credited ${credited.join(", ")}` : "none credited"}${also}`);
+      if (stale.length) {
+        lines.push(
+          `- confirm-solved (stale): ${stale.join(", ")} confirmed a superseded answer revision; not carried to the current answer`,
+        );
+      }
     }
     lines.push("- answer: ANSWER.md (full answer text in this run directory)");
   } else if (input.solvedContested) {

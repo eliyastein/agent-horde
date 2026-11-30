@@ -148,7 +148,7 @@ const ideaById = (id) => ideas.listIdeas(hordeDir).find((idea) => idea.id === id
   const confirmations = log.filter((e) => e.action === "confirm-solved" && e.outcome !== "intent");
   assert.deepEqual(confirmations.map((e) => [e.actor, e.outcome]), [["member-2", "applied"], ["member-3", "applied"]]);
   assert.equal(confirmations[1].payload.input.text, "verifier: ran every runnable artifact", "the later confirmation keeps its text in the event");
-  assert.deepEqual(metrics.solvedConfirmations(log), { credited: ["member-2"], additional: ["member-3"] });
+  assert.deepEqual(metrics.solvedConfirmations(log), { credited: ["member-2"], additional: ["member-3"], stale: [] });
   assert.match(fs.readFileSync(files.hordePaths(hordeDir).board, "utf8"), /### [0-9:]+ member-3\nalso validated SOLVED: verifier: ran every runnable artifact/);
   const graph = graphs.buildRunGraph({ runId, events: log });
   const later = graph.nodes.find((n) => n.action === "confirm-solved" && n.lane === "member-3");
