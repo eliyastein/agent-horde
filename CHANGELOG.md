@@ -37,10 +37,12 @@ Notable changes to agent-horde. The format follows Keep a Changelog; versions fo
   non-verifier member), re-spawned if it closes before independently reviewing them. The verifier
   cannot review what it authored, so without this its load-bearing findings could end the run
   unverified (#95).
-- The consistency warnings now flag a board post that lands after the last finding, and a board
-  post that asserts its own review coverage is complete. Both are preserved in the report but are
-  not in the finding ledger the next session reads, and the second is not the coverage the report
-  derives at finalize, so neither should read as settled (#94, #95).
+- The consistency warnings now flag a board post that lands after the last finding and introduces
+  an unrecorded result, and a board post that asserts its own review coverage is complete. A late
+  post that cites a recorded review/challenge/evidence record (V#/Q#/E#) or is a solve-lifecycle
+  note belongs where it is and is not flagged. Both flagged cases are preserved in the report but
+  are not in the finding ledger the next session reads, and the second is not the coverage the
+  report derives at finalize, so neither should read as settled (#94, #95, #117).
 - Once the answer is validated, the repair scheduler closes the confirmation responses it leaves
   behind instead of respawning their senders to acknowledge a response that changed nothing. A
   thread that demands a revision, one still awaiting its recipient, or a response bound to a

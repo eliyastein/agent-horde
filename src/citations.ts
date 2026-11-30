@@ -220,10 +220,12 @@ export function reportConsistencyWarnings(
       }
     }
   }
-  // A board post after the last finding, or one that asserts complete coverage, is preserved in
-  // the report but is not in the finding ledger the next session reads, and is not the coverage
-  // the report derives at finalize. Flag it so it is not read as settled (#94 item 6, #95 defect 3).
+  // A board post after the last finding that introduces an unrecorded result is preserved in the
+  // report but not in the finding ledger the next session reads. Flag only that: a post that maps
+  // to a recorded review/challenge/evidence record (V#/Q#/E#) or is a solve-lifecycle note belongs
+  // where it is and is not an orphaned result (#94 item 6; the suppression is #117).
   for (const post of lateBoardPosts(run.hordeDir, run.id, findings)) {
+    if (RECORD_REFERENCE.test(post.text) || SOLVE_LIFECYCLE_NOTE.test(post.text)) continue;
     warnings.add(
       `board post by ${post.author} after the last finding is in the report but not the finding ledger; convert it to a finding or disregard it`,
     );
@@ -242,6 +244,12 @@ export function reportConsistencyWarnings(
 /** A member board post asserting its own review coverage is complete; the report derives coverage itself. */
 const CODE_COVERAGE_CLAIM =
   /\b(?:final|complete|full)\s+coverage\b|\b(?:every|all)\s+findings?\s+(?:reviewed|covered|verified)\b/i;
+
+/** A late post that cites a recorded review/challenge/evidence record is narration of that record, not an orphaned result. */
+const RECORD_REFERENCE = /\b[VQE]\d+\b/;
+
+/** The generated board text for a solve, confirmation, or contest: lifecycle coordination, not a result. */
+const SOLVE_LIFECYCLE_NOTE = /^(?:SOLVED proposed by |(?:also )?validated SOLVED:|contested SOLVED:)/;
 
 /** Flag F#/T# ids that a generated artifact cites but that do not exist in the ledger. */
 export function ledgerCitationWarnings(

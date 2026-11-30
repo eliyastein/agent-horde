@@ -44,6 +44,12 @@ fs.writeFileSync(
     "### 00:02:00 member-4",
     "A final per-file audit with a correction to the running total.",
     "",
+    "### 00:02:10 member-5",
+    "member-5 repair: reviewed F17 at V431 (E431); Q406 responded, A178 needs no republish.",
+    "",
+    "### 00:02:20 member-6",
+    "SOLVED proposed by member-6: five chains reach an impact class; another member must validate.",
+    "",
     "### 00:03:00 parent",
     "a parent notice, not a member result",
     "",
@@ -66,5 +72,10 @@ assert.doesNotMatch(joined, /board post by member-3/, "an ordinary member post i
 // member-2's early post is not a late post; member-4's audit does not claim coverage.
 assert.doesNotMatch(joined, /board post by member-2 after the last finding/, "an early post is not a late post");
 assert.doesNotMatch(joined, /board post by member-4 claims complete coverage/, "a post without a coverage claim is not flagged for coverage");
+
+// #117: a late post that cites a V#/Q#/E# record, or is a solve-lifecycle note, belongs where it is
+// and is not flagged as an orphaned result.
+assert.doesNotMatch(joined, /board post by member-5 after the last finding/, "a late post citing V#/Q#/E# records is not flagged");
+assert.doesNotMatch(joined, /board post by member-6 after the last finding/, "a solve-lifecycle board post is not flagged");
 
 console.log("PASS: horde-consistency-board-posts-test");
