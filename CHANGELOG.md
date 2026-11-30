@@ -39,8 +39,9 @@ Notable changes to agent-horde. The format follows Keep a Changelog; versions fo
   unverified (#95).
 - The consistency warnings now flag a board post that lands after the last finding and introduces
   an unrecorded result, and a board post that asserts its own review coverage is complete. A late
-  post that cites a recorded review/challenge/evidence record (V#/Q#/E#) or is a solve-lifecycle
-  note belongs where it is and is not flagged. Both flagged cases are preserved in the report but
+  post that cites any ledger record (a review, challenge, evidence, finding, fact, artifact, idea
+  or resource, or an idea by its `#n` shorthand) or is a solve-lifecycle note belongs where it is
+  and is not flagged; only a reference-less result post is. Both flagged cases are preserved in the report but
   are not in the finding ledger the next session reads, and the second is not the coverage the
   report derives at finalize, so neither should read as settled (#94, #95, #117).
 - Once the answer is validated, the repair scheduler closes the confirmation responses it leaves
