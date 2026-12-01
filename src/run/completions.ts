@@ -14,6 +14,7 @@ const CONTROL_SUBCOMMANDS: Array<{
   { value: "resume", description: "resume suspended members (SIGCONT)", takesTarget: true },
   { value: "tell", description: "send running members an instruction: tell [target] <text>", takesTarget: true },
   { value: "plan", description: "partition members across workstreams: plan <count> <a; b; ...>", takesTarget: false },
+  { value: "--continue", description: "rerun the directory's last run with its prompt and roster", takesTarget: false },
   { value: "help", description: "show usage", takesTarget: false },
 ];
 
