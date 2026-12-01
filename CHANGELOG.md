@@ -10,7 +10,8 @@ Notable changes to agent-horde. The format follows Keep a Changelog; versions fo
   roster (count and verifier), in the same `.horde` directory, so the new run's members inherit the
   prior run's ledger - its findings, ideas, board and collaboration. The prior run's launch options
   (dashboard, budget, context cap, until-stop) are inherited too, with an explicit flag on
-  `--continue` overriding. `--continue` is offered in the command's autocomplete. A planned run is
+  `--continue` overriding (and a launch flag may be given before or after `--continue`).
+  `--continue` is offered in the command's autocomplete. A planned run is
   continued with the same prompt and member count, noting that its per-member task slices are not
   yet restored; swarm runs are not supported yet (#106).
 - The dashboard now deep-links ledger references in its text. A finding's review status, titles and

@@ -22,7 +22,10 @@ const { controlCompletions } = await jiti.import("../src/run/completions.ts");
 // ---- parsing ----------------------------------------------------------------------------------
 assert.deepEqual(parseHordeArgs("--continue"), { kind: "continue", dashboard: undefined, noVerifier: undefined, untilStop: undefined, budget: undefined, contextCap: undefined });
 assert.equal(parseHordeArgs("continue").kind, "continue", "bare 'continue' is accepted too");
-assert.equal(parseHordeArgs("--budget=5 --continue").budget, 5, "launch-flag overrides apply to --continue");
+assert.equal(parseHordeArgs("--budget=5 --continue").budget, 5, "launch-flag overrides apply before --continue");
+assert.deepEqual(parseHordeArgs("--continue --dashboard").dashboard, {}, "a flag after --continue is accepted too");
+assert.equal(parseHordeArgs("--continue --dashboard=1234").dashboard?.port, 1234, "--continue --dashboard=<port> parses");
+assert.equal(parseHordeArgs("--dashboard --continue").dashboard !== undefined, true, "flag before --continue still works");
 assert.equal(parseHordeArgs("--continue redo it").kind, "usage", "--continue takes no prompt");
 
 // ---- resume from a run's MANIFEST -------------------------------------------------------------
