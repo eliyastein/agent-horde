@@ -732,9 +732,9 @@ function authorLink(author: string, runId: string | undefined): string {
 function ideaRows(ideas: Idea[], ctx: RenderContext): string[][] {
   return ideas.map((idea) => [
     `<span id="idea-${idea.id}">#${idea.id}</span>`,
-    e(idea.text),
+    deeplink(idea.text, ctx),
     idea.owner ? authorLink(idea.owner, scopeRunId(ctx)) : "",
-    e(idea.note ?? ""),
+    deeplink(idea.note ?? "", ctx),
   ]);
 }
 
@@ -761,7 +761,7 @@ function boardBody(vm: BoardVm, ctx: RenderContext): string {
     entry.runId ? link(runHref(entry.runId), entry.runId) : "",
     e(entry.time),
     authorLink(entry.author, entry.runId || scopeRunId(ctx)),
-    pre(entry.text),
+    preLinked(entry.text, ctx),
   ]);
   return table(["run", "time", "author", "message"], rows, "no posts");
 }
