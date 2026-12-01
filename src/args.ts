@@ -9,6 +9,8 @@ export const USAGE = [
   "                                          spawn <count> members with the same prompt;",
   "                                          <count> may be H/M: H hordes of M members, the",
   "                                          task partitioned between the hordes by a planner",
+  "       /agent-horde --continue            rerun the directory's last run with its prompt and",
+  "                                          roster; the prior run's ledger is inherited",
   "       /agent-horde status [target]       show the active run",
   "       /agent-horde stop-hard [target]    terminate members now (SIGTERM, then SIGKILL)",
   "       /agent-horde stop-clean [target]   let members wrap up, then reconcile their ideas",
@@ -68,6 +70,15 @@ type HordeArgs =
   | { kind: "stop"; mode: HordeStopMode; target: HordeTarget; postmortem: boolean; graceMs?: number | undefined }
   | { kind: "pause"; target: HordeTarget }
   | { kind: "resume"; target: HordeTarget }
+  | {
+      /** `/agent-horde --continue`: relaunch the directory's most recent run with its prompt and roster. */
+      kind: "continue";
+      dashboard?: DashboardOption | undefined;
+      noVerifier?: boolean | undefined;
+      untilStop?: boolean | undefined;
+      budget?: number | undefined;
+      contextCap?: number | undefined;
+    }
   | { kind: "tell"; target: HordeTarget; text: string }
   | {
       kind: "run";
@@ -362,6 +373,17 @@ export function parseHordeArgs(raw: string): HordeArgs {
   const space = trimmed.search(/\s/);
   const head = (space === -1 ? trimmed : trimmed.slice(0, space)).toLowerCase();
   const rest = space === -1 ? "" : trimmed.slice(space + 1);
+  if (head === "continue" || head === "--continue") {
+    if (rest.trim() !== "") return { kind: "usage", error: "--continue takes no prompt; it reuses the last run's" };
+    return {
+      kind: "continue",
+      dashboard: leading.dashboard,
+      noVerifier: leading.noVerifier === true ? true : undefined,
+      untilStop: leading.untilStop === true ? true : undefined,
+      budget: leading.budget,
+      contextCap: leading.contextCap,
+    };
+  }
   if (hasFlags && head !== "plan" && !/^\d+(?:\/\d+)?$/.test(head)) {
     return { kind: "usage", error: "launch flags only apply when starting a run" };
   }

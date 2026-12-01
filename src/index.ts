@@ -22,7 +22,7 @@ export default function agentHordeExtension(pi: ExtensionAPI): void {
   const state = createHordeState(pi);
   pi.registerCommand("agent-horde", {
     description:
-      "Horde agents: '/agent-horde <count> <prompt>' to start; status, stop-hard, stop-clean, " +
+      "Horde agents: '/agent-horde <count> <prompt>' to start; --continue to rerun the last; status, stop-hard, stop-clean, " +
       "pause, resume (each takes an optional member target)",
     getArgumentCompletions: (prefix) => controlCompletions(prefix, state.active),
     handler: (args, ctx) => handleHordeCommand(state, args, ctx),
