@@ -8,9 +8,11 @@ Notable changes to agent-horde. The format follows Keep a Changelog; versions fo
 
 - `/agent-horde --continue` reruns the directory's most recent run with the same prompt and member
   roster (count and verifier), in the same `.horde` directory, so the new run's members inherit the
-  prior run's ledger - its findings, ideas, board and collaboration. A planned run is continued with
-  the same prompt and member count, noting that its per-member task slices are not yet restored;
-  swarm runs are not supported yet (#106).
+  prior run's ledger - its findings, ideas, board and collaboration. The prior run's launch options
+  (dashboard, budget, context cap, until-stop) are inherited too, with an explicit flag on
+  `--continue` overriding. `--continue` is offered in the command's autocomplete. A planned run is
+  continued with the same prompt and member count, noting that its per-member task slices are not
+  yet restored; swarm runs are not supported yet (#106).
 - The dashboard now deep-links ledger references in its text. A finding's review status, titles and
   bodies, fact and claim text, resource notes, and the collaboration requests/reviews/acceptance
   issues turn `F#`, `V#`, `Q#`, `A#`, `T#`, `C#`, `R#`, idea `#n` and `member-N` references into
