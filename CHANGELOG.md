@@ -4,6 +4,14 @@ Notable changes to agent-horde. The format follows Keep a Changelog; versions fo
 
 ## [Unreleased]
 
+### Added
+
+- The dashboard now deep-links ledger references in its text. A finding's review status, titles and
+  bodies, fact and claim text, resource notes, and the collaboration requests/reviews/acceptance
+  issues turn `F#`, `V#`, `Q#`, `A#`, `T#`, `C#`, `R#`, idea `#n` and `member-N` references into
+  links to their page anchors, so the operator can jump between findings, collaboration, ideas,
+  facts, claims, resources and member pages without hand-navigation (#116).
+
 ### Fixed
 
 - The report no longer states a solve is both unvalidated and confirmed. A confirm-solved bound to
