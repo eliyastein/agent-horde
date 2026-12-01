@@ -16,7 +16,9 @@ Notable changes to agent-horde. The format follows Keep a Changelog; versions fo
   collaboration requests/reviews/acceptance issues turn `F#`, `V#`, `Q#`, `A#`, `T#`, `C#`, `R#`,
   idea `#n` and `member-N` references into links to their page anchors, so the operator can jump
   between findings, collaboration, ideas, facts, claims, resources and member pages without
-  hand-navigation (#116).
+  hand-navigation. A reference in a finding, board post or resource that belongs to an earlier run
+  (shown on a later/continued run's dashboard) links to that entry's own run, not the page in view
+  (#116).
 
 ### Fixed
 

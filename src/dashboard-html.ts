@@ -127,14 +127,16 @@ const ENTITY_PAGE: Record<string, PageKind> = {
 
 const ENTITY_RE = /\b([FVQATCR])(\d+)\b|(?<![\w#])#(\d+)\b|\b(member-\d+)\b/g;
 
-/** The in-dashboard href for a matched ledger reference, or undefined when it has no anchor to reach. */
-function entityHref(match: RegExpExecArray, ctx: RenderContext): string | undefined {
+/**
+ * The in-dashboard href for a matched ledger reference, or undefined when it has no anchor to reach.
+ * `ownRun` is the run the surrounding entry belongs to: a reference resolves to that run's pages, so
+ * a prior-run finding or board post links to its own run rather than the page currently in view (#116).
+ */
+function entityHref(match: RegExpExecArray, ctx: RenderContext, ownRun: string | undefined): string | undefined {
   const [, prefix, num, idea, member] = match;
-  const base = scopeBase(ctx.scope);
-  if (member !== undefined) {
-    const runId = scopeRunId(ctx);
-    return runId ? memberHref(runId, member) : undefined;
-  }
+  const runId = ownRun || scopeRunId(ctx);
+  const base = ownRun ? runHref(ownRun) : scopeBase(ctx.scope);
+  if (member !== undefined) return runId ? memberHref(runId, member) : undefined;
   if (idea !== undefined) return `${pageHref(base, "ideas")}#idea-${idea}`;
   const page = prefix ? ENTITY_PAGE[prefix] : undefined;
   return page ? `${pageHref(base, page)}#${prefix}${num}` : undefined;
@@ -145,22 +147,22 @@ function entityHref(match: RegExpExecArray, ctx: RenderContext): string | undefi
  * links to their dashboard anchors, escaping everything else. The reference text is unchanged; only
  * its anchor is added, and a reference with no anchor to reach is left as plain text (#116).
  */
-export function deeplink(text: string, ctx: RenderContext): string {
+export function deeplink(text: string, ctx: RenderContext, ownRun?: string): string {
   let out = "";
   let last = 0;
   ENTITY_RE.lastIndex = 0;
   for (let m = ENTITY_RE.exec(text); m !== null; m = ENTITY_RE.exec(text)) {
     out += e(text.slice(last, m.index));
-    const href = entityHref(m, ctx);
+    const href = entityHref(m, ctx, ownRun);
     out += href ? link(href, m[0]) : e(m[0]);
     last = m.index + m[0].length;
   }
   return out + e(text.slice(last));
 }
 
-/** `pre()` with the ledger references inside it deeplinked. */
-function preLinked(text: string, ctx: RenderContext): string {
-  return `<pre>${deeplink(text, ctx)}</pre>`;
+/** `pre()` with the ledger references inside it deeplinked to the entry's own run. */
+function preLinked(text: string, ctx: RenderContext, ownRun?: string): string {
+  return `<pre>${deeplink(text, ctx, ownRun)}</pre>`;
 }
 
 export function details(summary: string, body: string, identity?: string): string {
@@ -761,7 +763,7 @@ function boardBody(vm: BoardVm, ctx: RenderContext): string {
     entry.runId ? link(runHref(entry.runId), entry.runId) : "",
     e(entry.time),
     authorLink(entry.author, entry.runId || scopeRunId(ctx)),
-    preLinked(entry.text, ctx),
+    preLinked(entry.text, ctx, entry.runId || undefined),
   ]);
   return table(["run", "time", "author", "message"], rows, "no posts");
 }
@@ -782,9 +784,9 @@ function findingsHref(vm: FindingsVm, ctx: RenderContext, open: number[]): strin
 /** The body is expanded when its id is in the URL, so the state survives auto-refresh; the export shows it inline. */
 function findingBody(f: FindingEntry, vm: FindingsVm, ctx: RenderContext): string {
   if (!f.body) return "";
-  if (ctx.export) return preLinked(f.body, ctx);
+  if (ctx.export) return preLinked(f.body, ctx, f.runId || undefined);
   if (vm.open.includes(f.id)) {
-    return preLinked(f.body, ctx) + link(findingsHref(vm, ctx, vm.open.filter((id) => id !== f.id)), "[hide body]");
+    return preLinked(f.body, ctx, f.runId || undefined) + link(findingsHref(vm, ctx, vm.open.filter((id) => id !== f.id)), "[hide body]");
   }
   return ` ${link(findingsHref(vm, ctx, [...vm.open, f.id]), "[show body]")}`;
 }
@@ -793,7 +795,7 @@ function findingRow(f: FindingEntry, vm: FindingsVm, ctx: RenderContext): string
   const ideas = f.runId ? `${runHref(f.runId)}/ideas` : "/ideas";
   const idea = f.ideaId === undefined ? "" : link(`${ideas}#idea-${f.ideaId}`, `#${f.ideaId}`);
   const authors = [f.author, ...f.corroborators].map((a) => authorLink(a, f.runId)).join(", ");
-  const title = (f.supersededBy !== undefined ? "<b>SUPERSEDED</b> " : "") + deeplink(f.title, ctx);
+  const title = (f.supersededBy !== undefined ? "<b>SUPERSEDED</b> " : "") + deeplink(f.title, ctx, f.runId || undefined);
   return [
     `<span id="F${f.id}">F${f.id}</span>`,
     f.runId ? link(runHref(f.runId), f.runId) : "",
@@ -806,7 +808,7 @@ function findingRow(f: FindingEntry, vm: FindingsVm, ctx: RenderContext): string
     f.deltaOf === undefined ? "" : link(`#F${f.deltaOf}`, `F${f.deltaOf}`),
     f.supersedes === undefined ? "" : link(`#F${f.supersedes}`, `F${f.supersedes}`),
     f.supersededBy === undefined ? "" : link(`#F${f.supersededBy}`, `F${f.supersededBy}`),
-    deeplink(vm.reviewStates?.[f.id] ?? (f.verifiedBy ? `legacy (${f.verifiedBy})` : "unreviewed"), ctx),
+    deeplink(vm.reviewStates?.[f.id] ?? (f.verifiedBy ? `legacy (${f.verifiedBy})` : "unreviewed"), ctx, f.runId || undefined),
     title + findingBody(f, vm, ctx),
   ];
 }
@@ -885,7 +887,7 @@ function resourcesBody(vm: ResourcesVm, ctx: RenderContext): string {
     anchor(`R${resource.id}`),
     e(resource.name),
     authorLink(resource.owner, scopeRunId(ctx)),
-    deeplink(resource.note ?? "", ctx),
+    deeplink(resource.note ?? "", ctx, resource.ownerRunId),
     resource.reusers.map((name) => authorLink(name, scopeRunId(ctx))).join(", "),
     resource.citedBy.map((name) => authorLink(name, scopeRunId(ctx))).join(", "),
     e(resource.cleanup ?? ""),
