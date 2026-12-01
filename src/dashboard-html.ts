@@ -120,6 +120,49 @@ export function pre(text: string): string {
   return `<pre>${e(text)}</pre>`;
 }
 
+/** The dashboard page each ledger id type is anchored on. Evidence (E#) has no standalone row, so it is not linked. */
+const ENTITY_PAGE: Record<string, PageKind> = {
+  F: "findings", V: "collaboration", Q: "collaboration", A: "collaboration", T: "facts", C: "claims", R: "resources",
+};
+
+const ENTITY_RE = /\b([FVQATCR])(\d+)\b|(?<![\w#])#(\d+)\b|\b(member-\d+)\b/g;
+
+/** The in-dashboard href for a matched ledger reference, or undefined when it has no anchor to reach. */
+function entityHref(match: RegExpExecArray, ctx: RenderContext): string | undefined {
+  const [, prefix, num, idea, member] = match;
+  const base = scopeBase(ctx.scope);
+  if (member !== undefined) {
+    const runId = scopeRunId(ctx);
+    return runId ? memberHref(runId, member) : undefined;
+  }
+  if (idea !== undefined) return `${pageHref(base, "ideas")}#idea-${idea}`;
+  const page = prefix ? ENTITY_PAGE[prefix] : undefined;
+  return page ? `${pageHref(base, page)}#${prefix}${num}` : undefined;
+}
+
+/**
+ * Turn the ledger references in a run of text (F#, V#, Q#, A#, T#, C#, R#, idea `#n`, member-N) into
+ * links to their dashboard anchors, escaping everything else. The reference text is unchanged; only
+ * its anchor is added, and a reference with no anchor to reach is left as plain text (#116).
+ */
+export function deeplink(text: string, ctx: RenderContext): string {
+  let out = "";
+  let last = 0;
+  ENTITY_RE.lastIndex = 0;
+  for (let m = ENTITY_RE.exec(text); m !== null; m = ENTITY_RE.exec(text)) {
+    out += e(text.slice(last, m.index));
+    const href = entityHref(m, ctx);
+    out += href ? link(href, m[0]) : e(m[0]);
+    last = m.index + m[0].length;
+  }
+  return out + e(text.slice(last));
+}
+
+/** `pre()` with the ledger references inside it deeplinked. */
+function preLinked(text: string, ctx: RenderContext): string {
+  return `<pre>${deeplink(text, ctx)}</pre>`;
+}
+
 export function details(summary: string, body: string, identity?: string): string {
   const key = detailKey(identity ?? `${summary}\0${body}`);
   return `<details data-expand="${key}"><summary>${e(summary)}</summary>${body}</details>`;
@@ -248,22 +291,22 @@ function messageThread(m: PeerMessage): string {
 }
 
 /** Acceptance, requests, artifacts, reviews, resources and metrics; the event audit only on a run's own page. */
-function collaborationBody(vm: CollaborationVm, withAudit: boolean): string {
+function collaborationBody(vm: CollaborationVm, ctx: RenderContext, withAudit: boolean): string {
   const { report } = vm;
   const { state } = report;
   const messages = table(["request", "owner", "state / age", "target", "question / response"], state.messages.map((m) => [
     anchor(m.id), e(`${m.sender} -> ${m.to}`), e(`${m.state}${m.blocking ? " BLOCKING" : ""} / ${formatElapsed(Date.now() - Date.parse(m.createdAt))}`),
-    e(`${m.target}@${m.revision}`), pre(messageThread(m)),
+    deeplink(`${m.target}@${m.revision}`, ctx), preLinked(messageThread(m), ctx),
   ]));
   const told = state.operatorMessages.length === 0 ? "" : `<h2>Operator instructions</h2>${table(["instruction", "to", "sent", "delivered to", "text"], state.operatorMessages.map((m) => [
     anchor(m.id), e(m.to.join(", ")), e(`${formatElapsed(Date.now() - Date.parse(m.createdAt))} ago`),
     e([...new Set(Object.keys(m.deliveries).map((key) => key.split(":")[0] ?? key))].join(", ") || "nobody yet"), pre(m.text),
   ]))}`;
-  const reviews = table(["review", "target revision", "verdict", "scope / evidence"], state.reviews.map((r) => [`${anchor(r.id)} @${e(r.actor)}`, e(`${r.target}@${r.revision}`), e(`${r.verdict} [${r.support}]`), pre(`Checked: ${r.checked}\nUnchecked: ${r.unchecked || "none declared"}\nLimits: ${r.limits || "none disclosed"}\nEvidence: ${r.evidence.join(", ")}${r.reattests ? `\nReattests: ${r.reattests}` : ""}\n${r.text}`)]));
+  const reviews = table(["review", "target revision", "verdict", "scope / evidence"], state.reviews.map((r) => [`${anchor(r.id)} @${e(r.actor)}`, deeplink(`${r.target}@${r.revision}`, ctx), e(`${r.verdict} [${r.support}]`), preLinked(`Checked: ${r.checked}\nUnchecked: ${r.unchecked || "none declared"}\nLimits: ${r.limits || "none disclosed"}\nEvidence: ${r.evidence.join(", ")}${r.reattests ? `\nReattests: ${r.reattests}` : ""}\n${r.text}`, ctx)]));
   const artifacts = table(["artifact", "hash / dependencies", "acceptance"], state.artifacts.map((a) => [`${anchor(a.id)} ${e(`${a.path} @${a.owner} (${a.kind ?? "runnable"})`)}`, pre(`${a.hash}\n${JSON.stringify(a.dependencies)}`), e(report.acceptedArtifacts.includes(a.id) ? "accepted" : "excluded / needs review")]));
   const summary =
     (vm.historical ? "<p>Historical run: no delivery/revision history was recorded.</p>" : "") +
-    `<h2>Acceptance issues</h2>${pre(report.issues.join("\n") || "none recorded")}${told}<h2>Requests</h2>${messages}<h2>Artifacts</h2>${artifacts}<h2>Reviews</h2>${reviews}` +
+    `<h2>Acceptance issues</h2>${preLinked(report.issues.join("\n") || "none recorded", ctx)}${told}<h2>Requests</h2>${messages}<h2>Artifacts</h2>${artifacts}<h2>Reviews</h2>${reviews}` +
     `<h2>Resource readiness and leases</h2>${pre(JSON.stringify(state.resources, null, 2))}<h2>Metrics</h2>${pre(JSON.stringify(report.metrics, null, 2))}`;
   if (!withAudit) {
     return `${summary}<p>${link(`${runHref(report.runId)}/collaboration`, "event audit")} on the horde's own page</p>`;
@@ -276,12 +319,12 @@ function collaborationBody(vm: CollaborationVm, withAudit: boolean): string {
 export function renderCollaboration(vm: CollaborationVm, ctx: RenderContext): string {
   const runId = vm.report.runId;
   const crumbs = [{ text: "runs", href: "/" }, { text: runId, href: runHref(runId) }, { text: "collaboration" }];
-  return page(`Collaboration ${runId}`, crumbs, collaborationBody(vm, true), ctx);
+  return page(`Collaboration ${runId}`, crumbs, collaborationBody(vm, ctx, true), ctx);
 }
 
 /** Each horde's acceptance, requests and reviews, under per-horde headings. */
 export function renderSwarmCollaboration(vm: SwarmLedgerVm<CollaborationVm>, ctx: RenderContext): string {
-  return swarmLedgerPage("collaboration", vm, (section) => collaborationBody(section, false), ctx);
+  return swarmLedgerPage("collaboration", vm, (section, sectionCtx) => collaborationBody(section, sectionCtx, false), ctx);
 }
 
 function crumbLine(crumbs: Crumb[]): string {
@@ -739,9 +782,9 @@ function findingsHref(vm: FindingsVm, ctx: RenderContext, open: number[]): strin
 /** The body is expanded when its id is in the URL, so the state survives auto-refresh; the export shows it inline. */
 function findingBody(f: FindingEntry, vm: FindingsVm, ctx: RenderContext): string {
   if (!f.body) return "";
-  if (ctx.export) return pre(f.body);
+  if (ctx.export) return preLinked(f.body, ctx);
   if (vm.open.includes(f.id)) {
-    return pre(f.body) + link(findingsHref(vm, ctx, vm.open.filter((id) => id !== f.id)), "[hide body]");
+    return preLinked(f.body, ctx) + link(findingsHref(vm, ctx, vm.open.filter((id) => id !== f.id)), "[hide body]");
   }
   return ` ${link(findingsHref(vm, ctx, [...vm.open, f.id]), "[show body]")}`;
 }
@@ -750,7 +793,7 @@ function findingRow(f: FindingEntry, vm: FindingsVm, ctx: RenderContext): string
   const ideas = f.runId ? `${runHref(f.runId)}/ideas` : "/ideas";
   const idea = f.ideaId === undefined ? "" : link(`${ideas}#idea-${f.ideaId}`, `#${f.ideaId}`);
   const authors = [f.author, ...f.corroborators].map((a) => authorLink(a, f.runId)).join(", ");
-  const title = (f.supersededBy !== undefined ? "<b>SUPERSEDED</b> " : "") + e(f.title);
+  const title = (f.supersededBy !== undefined ? "<b>SUPERSEDED</b> " : "") + deeplink(f.title, ctx);
   return [
     `<span id="F${f.id}">F${f.id}</span>`,
     f.runId ? link(runHref(f.runId), f.runId) : "",
@@ -763,7 +806,7 @@ function findingRow(f: FindingEntry, vm: FindingsVm, ctx: RenderContext): string
     f.deltaOf === undefined ? "" : link(`#F${f.deltaOf}`, `F${f.deltaOf}`),
     f.supersedes === undefined ? "" : link(`#F${f.supersedes}`, `F${f.supersedes}`),
     f.supersededBy === undefined ? "" : link(`#F${f.supersededBy}`, `F${f.supersededBy}`),
-    e(vm.reviewStates?.[f.id] ?? (f.verifiedBy ? `legacy (${f.verifiedBy})` : "unreviewed")),
+    deeplink(vm.reviewStates?.[f.id] ?? (f.verifiedBy ? `legacy (${f.verifiedBy})` : "unreviewed"), ctx),
     title + findingBody(f, vm, ctx),
   ];
 }
@@ -804,7 +847,7 @@ function claimsBody(vm: ClaimsVm, ctx: RenderContext): string {
         `<h2>${e(group.state)} (${group.claims.length})</h2>` +
         table(
           ["id", "statement", "owner", "notes"],
-          group.claims.map((c: ClaimEntry) => [anchor(`C${c.id}`), e(c.statement), authorLink(c.owner, scopeRunId(ctx)), e(c.notes.join(" | "))]),
+          group.claims.map((c: ClaimEntry) => [anchor(`C${c.id}`), deeplink(c.statement, ctx), authorLink(c.owner, scopeRunId(ctx)), deeplink(c.notes.join(" | "), ctx)]),
         ),
     )
     .join("");
@@ -818,9 +861,9 @@ export function renderClaims(vm: ClaimsVm, ctx: RenderContext): string {
 function factRows(facts: FactEntry[], ctx: RenderContext): string[][] {
   return facts.map((f) => [
     anchor(`T${f.id}`),
-    e(f.text),
+    deeplink(f.text, ctx),
     authorLink(f.author, scopeRunId(ctx)),
-    f.deltaOf === undefined ? "" : `T${f.deltaOf}`,
+    f.deltaOf === undefined ? "" : link(`${pageHref(scopeBase(ctx.scope), "facts")}#T${f.deltaOf}`, `T${f.deltaOf}`),
   ]);
 }
 
@@ -842,7 +885,7 @@ function resourcesBody(vm: ResourcesVm, ctx: RenderContext): string {
     anchor(`R${resource.id}`),
     e(resource.name),
     authorLink(resource.owner, scopeRunId(ctx)),
-    e(resource.note ?? ""),
+    deeplink(resource.note ?? "", ctx),
     resource.reusers.map((name) => authorLink(name, scopeRunId(ctx))).join(", "),
     resource.citedBy.map((name) => authorLink(name, scopeRunId(ctx))).join(", "),
     e(resource.cleanup ?? ""),
