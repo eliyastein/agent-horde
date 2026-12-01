@@ -31,6 +31,14 @@ assert.match(out, /<a href="\/runs\/R1\/resources#R1">R1<\/a>/, "R# -> resources
 assert.match(out, /<a href="\/runs\/R1\/ideas#idea-17">#17<\/a>/, "idea #n -> ideas");
 assert.match(out, /<a href="\/runs\/R1\/members\/member-3[^"]*">member-3<\/a>/, "member-N -> member page");
 
+// A reference in an entry owned by another run resolves to THAT run, not the page in view (#116).
+const cross = deeplink("see F12, V3, idea #4, member-2", runCtx, "20261101-000000");
+assert.match(cross, /<a href="\/runs\/20261101-000000\/findings#F12">F12<\/a>/, "F# links to the entry's own run");
+assert.match(cross, /<a href="\/runs\/20261101-000000\/collaboration#V3">V3<\/a>/, "V# links to the entry's own run");
+assert.match(cross, /<a href="\/runs\/20261101-000000\/ideas#idea-4">#4<\/a>/, "idea links to the entry's own run");
+assert.match(cross, /<a href="\/runs\/20261101-000000\/members\/member-2[^"]*">member-2<\/a>/, "member links to the entry's own run");
+assert.doesNotMatch(cross, /\/runs\/R1\//, "no reference falls back to the current scope when an own run is given");
+
 // Evidence (E#) has no standalone anchor, so it stays plain text.
 assert.match(out, /E277/, "E# is present");
 assert.doesNotMatch(out, /#E277/, "E# is not linked (no anchor target)");
@@ -54,10 +62,12 @@ const ideasHtml = renderIdeas(ideasVm, runCtx);
 assert.match(ideasHtml, /<a href="\/runs\/R1\/findings#F12">F12<\/a>/, "idea text deeplinks F#");
 assert.match(ideasHtml, /<a href="\/runs\/R1\/facts#T30">T30<\/a>/, "idea note deeplinks T#");
 
-const boardVm = { run: undefined, order: "newest", entries: [{ runId: "R1", time: "00:01:00", author: "member-1", text: "closing #1; filed F12, see V61" }] };
+// A board post carries its own runId, so its references resolve to that run even when the board is
+// viewed under a different (continued) run.
+const boardVm = { run: undefined, order: "newest", entries: [{ runId: "20261101-000000", time: "00:01:00", author: "member-1", text: "closing #1; filed F12, see V61" }] };
 const boardHtml = renderBoard(boardVm, runCtx);
-assert.match(boardHtml, /<a href="\/runs\/R1\/findings#F12">F12<\/a>/, "board post deeplinks F#");
-assert.match(boardHtml, /<a href="\/runs\/R1\/collaboration#V61">V61<\/a>/, "board post deeplinks V#");
-assert.match(boardHtml, /<a href="\/runs\/R1\/ideas#idea-1">#1<\/a>/, "board post deeplinks an idea #n");
+assert.match(boardHtml, /<a href="\/runs\/20261101-000000\/findings#F12">F12<\/a>/, "a prior-run board post deeplinks F# to its own run");
+assert.match(boardHtml, /<a href="\/runs\/20261101-000000\/collaboration#V61">V61<\/a>/, "and V# to its own run");
+assert.match(boardHtml, /<a href="\/runs\/20261101-000000\/ideas#idea-1">#1<\/a>/, "and the idea to its own run");
 
 console.log("PASS: horde-dashboard-deeplink-test");
