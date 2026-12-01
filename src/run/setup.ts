@@ -3,6 +3,7 @@ import * as path from "node:path";
 import { createHash } from "node:crypto";
 import { fileURLToPath } from "node:url";
 import type { ExtensionCommandContext } from "@earendil-works/pi-coding-agent";
+import { MAX_MEMBERS } from "../args.js";
 import type { DashboardOption, HordeRunArgs } from "../args.js";
 import { appendRunHeading } from "../ledger/board.js";
 import { hordePaths } from "../ledger/files.js";
@@ -211,6 +212,8 @@ export function resumeRunArgs(
   const roles = Array.isArray(settings.roles) ? settings.roles.map(String) : [];
   if (prompt === "" || roles.length === 0) return { error: `the last run (${latest}) has no recorded prompt to continue` };
   const count = roles.length;
+  // Hold a resumed roster to the same bounds a fresh launch enforces, in case the manifest was hand-edited or corrupted.
+  if (count < 1 || count > MAX_MEMBERS) return { error: `the last run (${latest}) records an out-of-range member count (${count})` };
   const verifierPresent = roles.some((role) => role.startsWith("You are the verifier"));
   const planned = roles.some((role, index) => role !== "" && !(index === count - 1 && verifierPresent));
   const args: HordeRunArgs = {

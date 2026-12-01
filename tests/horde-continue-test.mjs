@@ -56,4 +56,7 @@ assert.equal(r4.args.untilStop, true);
 assert.match(resumeRunArgs(mkRun("swarm", ["", "", ""], "20261130-020202-h1"), {}).error, /swarm/);
 assert.match(resumeRunArgs(fs.mkdtempSync(path.join(os.tmpdir(), "horde-empty-")), {}).error, /no previous run/);
 
+// A corrupt/hand-edited manifest with an out-of-range roster is rejected, not launched (defense in depth).
+assert.match(resumeRunArgs(mkRun("too many", Array.from({ length: 50 }, () => "")), {}).error, /out-of-range member count/);
+
 console.log("PASS: horde-continue-test");
