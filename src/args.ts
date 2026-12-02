@@ -374,14 +374,17 @@ export function parseHordeArgs(raw: string): HordeArgs {
   const head = (space === -1 ? trimmed : trimmed.slice(0, space)).toLowerCase();
   const rest = space === -1 ? "" : trimmed.slice(space + 1);
   if (head === "continue" || head === "--continue") {
-    if (rest.trim() !== "") return { kind: "usage", error: "--continue takes no prompt; it reuses the last run's" };
+    // Launch flags may sit after `--continue` too (`--continue --dashboard`), not only before it.
+    const trailing = takeLaunchFlags(rest);
+    if (trailing.error) return { kind: "usage", error: trailing.error };
+    if (trailing.rest.trim() !== "") return { kind: "usage", error: "--continue takes no prompt; it reuses the last run's" };
     return {
       kind: "continue",
-      dashboard: leading.dashboard,
-      noVerifier: leading.noVerifier === true ? true : undefined,
-      untilStop: leading.untilStop === true ? true : undefined,
-      budget: leading.budget,
-      contextCap: leading.contextCap,
+      dashboard: leading.dashboard ?? trailing.dashboard,
+      noVerifier: leading.noVerifier === true || trailing.noVerifier === true ? true : undefined,
+      untilStop: leading.untilStop === true || trailing.untilStop === true ? true : undefined,
+      budget: leading.budget ?? trailing.budget,
+      contextCap: leading.contextCap ?? trailing.contextCap,
     };
   }
   if (hasFlags && head !== "plan" && !/^\d+(?:\/\d+)?$/.test(head)) {

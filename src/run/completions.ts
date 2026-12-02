@@ -14,7 +14,6 @@ const CONTROL_SUBCOMMANDS: Array<{
   { value: "resume", description: "resume suspended members (SIGCONT)", takesTarget: true },
   { value: "tell", description: "send running members an instruction: tell [target] <text>", takesTarget: true },
   { value: "plan", description: "partition members across workstreams: plan <count> <a; b; ...>", takesTarget: false },
-  { value: "--continue", description: "rerun the directory's last run with its prompt and roster", takesTarget: false },
   { value: "help", description: "show usage", takesTarget: false },
 ];
 
@@ -43,8 +42,13 @@ const CONTEXT_CAP_COMPLETION = {
   description: "members compact their context once it passes this many tokens; edit the number",
 };
 
+const CONTINUE_COMPLETION = {
+  value: "--continue ",
+  description: "rerun the directory's last run with its prompt, roster and dashboard",
+};
+
 const LAUNCH_FLAG_COMPLETIONS = [
-  DASHBOARD_COMPLETION, NO_VERIFIER_COMPLETION, UNTIL_STOP_COMPLETION, BUDGET_COMPLETION,
+  CONTINUE_COMPLETION, DASHBOARD_COMPLETION, NO_VERIFIER_COMPLETION, UNTIL_STOP_COMPLETION, BUDGET_COMPLETION,
   CONTEXT_CAP_COMPLETION,
 ];
 
