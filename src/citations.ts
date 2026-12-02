@@ -280,6 +280,35 @@ const UNREVIEWED_LABEL = /unverified|unreviewed|no (?:independent|current-revisi
 /** The acceptance vocabulary for an artifact ACCEPTANCE.md excludes from recommended outputs. */
 const UNACCEPTED_LABEL = /not (?:yet )?accepted|unaccepted|pending|unreviewed|not (?:independently )?reviewed|excluded|superseded/i;
 
+/** A claim that a runnable step was not executed, or that there is no proof it was. */
+const NEGATIVE_EXECUTION_CLAIM = [
+  /\b(?:never|not|has(?:\s+not| ?n't)|have(?:\s+not| ?n't)|was(?:\s+not| ?n't)|were(?:\s+not| ?n't)|is(?:\s+not| ?n't)|are(?:\s+not| ?n't))\b[^.!?\n]{0,40}\b(?:executed|execution|run|ran|invoked|attempted)\b/i,
+  /\bno\b[^.!?\n]{0,40}\b(?:proof|evidence|record)\b[^.!?\n]{0,40}\b(?:executed|execution|run|ran|invoked|attempted)\b/i,
+  /\bno\b[^.!?\n]{0,20}\bseed\s+proof\b/i,
+];
+
+/** An explicit label that a step was deliberately not attempted, not asserted as a defect. */
+const NOT_ATTEMPTED_LABEL = /\bnot attempted\b|\bno attempt (?:was )?made\b|\bdid ?n(?:ot|'t) attempt\b/i;
+
+/** A recorded attempt: an exit or return status names a real invocation the claim can stand on. */
+const ATTEMPT_RECORD = /\bexit(?:ed)?(?:\s+(?:with\s+)?(?:status|code))?\s+\d+\b|\bexit\s+(?:status|code)\b|\breturn(?:ed)?\s+(?:code\s+)?\d+\b/i;
+
+/**
+ * A deliverable must not report a runnable step as un-executed from the mere absence of a record.
+ * A negative execution claim carries either a recorded attempt (command and exit status) or an
+ * explicit "not attempted" label in its own paragraph; an unsupported negative treats the absence
+ * of a record as proof of non-execution, a different and false claim, and is flagged (#125).
+ */
+function executionClaimWarnings(label: string, text: string): string[] {
+  const claims = (paragraph: string) => NEGATIVE_EXECUTION_CLAIM.some((pattern) => pattern.test(paragraph));
+  const unsupported = text
+    .split(/\n\s*\n/)
+    .some((paragraph) => claims(paragraph) && !NOT_ATTEMPTED_LABEL.test(paragraph) && !ATTEMPT_RECORD.test(paragraph));
+  return unsupported
+    ? [`${label} asserts a step was not executed with no recorded attempt (a command and its exit status) and no "not attempted" label; absence of a record is not proof of non-execution`]
+    : [];
+}
+
 /**
  * True when the text cites the target (F# or A#) and no citing paragraph carries the label. One
  * label at the top of a document cannot cover every later citation; a label next to any citation
@@ -381,6 +410,7 @@ export function generatedArtifactWarnings(
         "without saying so in the citing paragraph",
     );
   }
+  warnings.push(...executionClaimWarnings(label, text));
   warnings.push(...reviewCitationWarnings(label, text, findings, state));
   return [...new Set(warnings)];
 }

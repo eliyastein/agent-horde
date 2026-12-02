@@ -25,6 +25,10 @@ Notable changes to agent-horde. The format follows Keep a Changelog; versions fo
 
 ### Fixed
 
+- The generated-deliverable check flags a claim that a runnable step was not executed when the
+  paragraph carries neither a recorded attempt (a command and its exit status) nor a "not attempted"
+  label, so the absence of a record is no longer presented as proof of non-execution and a blocking
+  defect (#125).
 - The report no longer states a solve is both unvalidated and confirmed. A confirm-solved bound to
   an answer revision the run later superseded is reported as `confirm-solved (stale)` rather than
   credited, so the confirmation line cannot contradict the `solved:` line when a later proposal
