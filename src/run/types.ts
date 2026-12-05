@@ -93,6 +93,10 @@ export interface HordeRun extends MemberRunInfo {
   backlogServed?: string[] | undefined;
   /** True once the parent has warned that a validated solve still has unverified findings. */
   solvedVerificationNotice?: boolean | undefined;
+  /** Epoch ms when a validator first confirmed the current proposal; the collaboration-debt grace runs from here. */
+  solvedValidatedAt?: number | undefined;
+  /** True once the parent has warned that a validated solve is held only by collaboration debt. */
+  solvedCollabNotice?: boolean | undefined;
   /** The swarm's `--budget` in dollars, recorded per run for TASK.md and the events. */
   budget?: number | undefined;
   /** Cost in dollars of each member session that has ended, for the budget's admission check. */

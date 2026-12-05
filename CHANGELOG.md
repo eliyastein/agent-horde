@@ -4,6 +4,16 @@ Notable changes to agent-horde. The format follows Keep a Changelog; versions fo
 
 ## [Unreleased]
 
+### Fixed
+
+- A validated answer in a run started without `--until-stop` now winds the run down even when open
+  collaboration debt (a challenge or message) remains, instead of holding wind-down open until every
+  member dies on budget and the run reports `completed-incomplete`. Once an answer is peer-confirmed,
+  the collaboration-debt gate releases when no other member is still running to resolve the debt, or
+  after a grace window (`PI_HORDE_SOLVED_COLLAB_GRACE_MS`, default 120s) since validation; the
+  unresolved debt is carried into acceptance as a limit and the outcome is `solved-incomplete` rather
+  than `completed-incomplete` (#138).
+
 ## [0.8.0] - 2026-12-02
 
 ### Added

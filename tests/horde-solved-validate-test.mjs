@@ -32,6 +32,7 @@ if (process.argv.includes("--mode")) {
   process.env.PI_HORDE_DELIVERABLE = "off";
   process.env.PI_HORDE_CANARY_MS = "2000";
   process.env.PI_HORDE_SOLVED_CONFIRM_MS = "8000";
+  process.env.PI_HORDE_SOLVED_COLLAB_GRACE_MS = "3000";
 
   const jiti = createJiti(import.meta.url, {
     fsCache: false,
@@ -132,6 +133,30 @@ if (process.argv.includes("--mode")) {
   assert.ok(fs.existsSync(path.join(dir3, ".stop-clean")), "wind-down starts after coverage closes");
   await command.handler("stop-hard", ctx);
   await wait(1200);
+
+  // ---- abandoned collaboration debt does not hold a validated answer open (#138) -----------
+  // A validated, non-until-stop answer whose only block is open collaboration debt winds down
+  // after a grace window instead of hanging until the roster dies on budget.
+  await command.handler("2 validate probe once more", ctx);
+  await wait(700);
+  const run4 = runDirs()[3];
+  const dir4 = path.join(hordeDir, "runs", run4);
+  const idea4 = await runAction("member-1", { action: "idea", text: "lone coverage idea" }, run4);
+  await runAction("member-1", { action: "claim", id: idea4.id }, run4);
+  await runAction("member-1", { action: "done", id: idea4.id, text: "covered" }, run4);
+  // A blocking request whose sender never resolves it: the debt that held the real run open.
+  await runAction("member-1", { action: "message", target: `I${idea4.id}`, to: "member-2", kind: "blocker", text: "unresolved blocker" }, run4);
+  await runAction("member-1", { action: "solved", text: "answer with open debt" }, run4);
+  await runAction("member-2", { action: "confirm-solved", text: "reproduced" }, run4);
+  // Past the grace window the validated answer winds down regardless of the open debt, instead of
+  // hanging until the roster dies on budget; the debt is carried into acceptance. On the old code
+  // this .stop-clean never appears.
+  await wait(9000);
+  assert.ok(fs.existsSync(path.join(dir4, ".stop-clean")), "wind-down starts after the grace window despite open collaboration debt");
+  await command.handler("stop-hard", ctx);
+  await wait(1200);
+  const report4 = fs.readFileSync(path.join(dir4, "REPORT.md"), "utf-8");
+  assert.match(report4, /^- outcome: solved-incomplete$/m, "a validated answer with residual debt is solved-incomplete, not completed-incomplete");
 
   console.log("PASS: horde-solved-validate-test");
   process.exit(0);
