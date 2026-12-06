@@ -162,7 +162,7 @@ export function freezeAcceptance(hordeDir: string, runId: string, startIdeaId = 
   for (const check of findingReviews) {
     if (check.status === "unreviewed") issues.push(`${check.target}: no independent review of the current revision`);
     if (check.status === "limited") issues.push(`${check.target}: independently reviewed with limitations; full claim coverage is not established (see ${check.reviews.map((r) => r.id).join(", ")})`);
-    if (check.status === "disputed") issues.push(`${check.target}: unresolved challenge or refuting review`);
+    if (check.status === "disputed") issues.push(`${check.target}: current revision has a refuting review`);
   }
   const runDir = path.join(hordeDir, "runs", runId);
   const snapshot = { report, findings, findingReviews, ideas, issues, limits: report.limits };

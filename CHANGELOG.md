@@ -13,6 +13,12 @@ Notable changes to agent-horde. The format follows Keep a Changelog; versions fo
   after a grace window (`PI_HORDE_SOLVED_COLLAB_GRACE_MS`, default 120s) since validation; the
   unresolved debt is carried into acceptance as a limit and the outcome is `solved-incomplete` rather
   than `completed-incomplete` (#138).
+- A finding's review coverage and its open-request debt are now separate fields. A finding fully
+  reviewed at its current revision stays `full` (supported) even while a blocking challenge against
+  it is still open, instead of being reported `disputed` because the challenger exited without
+  resolving it. Only a refuting review marks a finding `disputed`; an abandoned challenge is still
+  disclosed in acceptance as its own open-request-debt issue and no longer downgrades coverage or
+  requeues the finding for re-review (#141).
 
 ## [0.8.0] - 2026-12-02
 

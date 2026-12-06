@@ -66,7 +66,26 @@ assert.ok(!freezeAcceptance(hordeDir, id).issues.some((s) => s.startsWith(`F${en
 await review("member-3", entries[0], "", "refutes");
 state = collaborationState(hordeDir, id);
 assert.equal(findings.findingReviewState(entries[0], state.reviews, state.messages).status, "disputed");
-assert.ok(freezeAcceptance(hordeDir, id).issues.some((s) => s.includes("unresolved challenge or refuting review")));
+assert.ok(freezeAcceptance(hordeDir, id).issues.some((s) => s.includes("current revision has a refuting review")));
+
+// An abandoned blocking challenge is open-request debt, not a review-coverage downgrade (#141).
+// A finding fully covered at its current revision stays `full` with the open request reported
+// as a separate, non-blocking field, instead of being read as disputed.
+const covered = (await findings.addFinding(hordeDir, id, "member-1", "Surface 11 conclusion at src/component-11.ts", { concern: "surface-11", concernDef: "separate component 11", concernNew: true })).finding;
+await review("member-6", covered, "");
+await runCollaborationAction({ hordeDir, runId: id, actor: "member-3" }, {
+  action: "message", target: `F${covered.id}`, revision: findings.findingRevision(covered), to: "member-1", kind: "challenge", text: "please re-check the live path",
+});
+state = collaborationState(hordeDir, id);
+const coveredState = findings.findingReviewState(covered, state.reviews, state.messages);
+assert.equal(coveredState.status, "full", "a full review at the current revision is not downgraded by an abandoned challenge");
+assert.equal(coveredState.openRequests, 1, "the open blocking request is a separate, counted field");
+assert.ok(!findings.unverifiedFindings(hordeDir, id).some((f) => f.id === covered.id), "a fully covered finding is not queued for re-review by an abandoned challenge");
+const coveredIssues = freezeAcceptance(hordeDir, id).issues;
+assert.ok(!coveredIssues.some((s) => s.startsWith(`F${covered.id}:`)), "the covered finding carries no review-coverage issue");
+assert.ok(coveredIssues.some((s) => s.includes(`F${covered.id}`) && /blocking/.test(s)), "the open request is still disclosed as its own open-request-debt issue");
+const coveredDiagnosis = buildDiagnosis({ members, resets: [] }, { findings: findings.listFindingsForRun(hordeDir, id), scopedReviews: state.reviews, reviewMessages: state.messages, distinctFindings: 11, claims: [], released: [], latePosts: [] });
+assert.match(coveredDiagnosis, new RegExp(`findings with open requests \\(coverage unaffected\\): [^\\n]*F${covered.id}`));
 const revised = { ...entries[1], body: "materially changed claim", verifiedBy: "member-2" };
 assert.equal(findings.findingReviewState(revised, state.reviews).status, "unreviewed", "stale reviews cannot fall back to a legacy label");
 assert.equal(findings.findingReviewState({ ...entries[1], supersededBy: 99 }, state.reviews).status, "superseded");
