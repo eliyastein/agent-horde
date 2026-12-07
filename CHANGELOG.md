@@ -19,6 +19,11 @@ Notable changes to agent-horde. The format follows Keep a Changelog; versions fo
   resolving it. Only a refuting review marks a finding `disputed`; an abandoned challenge is still
   disclosed in acceptance as its own open-request-debt issue and no longer downgrades coverage or
   requeues the finding for re-review (#141).
+- The repair scheduler now sizes the critical-path answer re-validation by its obligation (one read
+  of the named target plus one review/reattest per demand unit) instead of a flat single floor, and
+  reserves that obligation size from attempts ahead of it rather than one floor. A re-validation that
+  must read an artifact and write its reattest is no longer handed a residual share that dies before
+  it can clear acceptance; administrative attempts still take their plain share (#120).
 
 ## [0.8.0] - 2026-12-02
 

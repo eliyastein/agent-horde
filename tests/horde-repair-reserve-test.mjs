@@ -12,12 +12,14 @@ const jiti = createJiti(import.meta.url, {
     typebox: `${DEPS}/typebox/build/index.mjs`,
   },
 });
-const { isRevalidation, reserveRevalidationFloors, repairAllowance } = await jiti.import("../src/run/repair.ts");
+const { isRevalidation, reserveRevalidationFloors, repairAllowance, repairTarget, repairDemand } = await jiti.import("../src/run/repair.ts");
 
 const msg = (target, over = {}) => ({ id: "m", sender: "member-2", to: "member-1", kind: "review-request", target, state: "delivered", ...over });
 const reval = [msg("answer")];
 const review = [msg("A1")];
 const admin = [msg("note", { kind: "note" })];
+// A re-validation plus its immediate reattest: two obligation units, not one.
+const revalPlusReattest = [msg("answer"), msg("A1", { blocking: true })];
 
 // isRevalidation keys on an answer-target thread.
 assert.equal(isRevalidation(reval), true);
@@ -40,5 +42,17 @@ assert.equal(repairAllowance(0, budget - spentNoReserve, floor), undefined, "rev
 // With one floor reserved for the reval, the review is sized from (budget - floor); the reserved
 // floor still pays for the reval.
 assert.equal(repairAllowance(floor, budget - floor, floor), floor, "reserved floor funds the reval");
+
+// #120: the reservation and the attempt's allowance are sized by the re-validation's obligation
+// (its demand units), not a flat single floor, so a critical path that must read an artifact and
+// write one reattest is not starved by a residual share.
+assert.equal(repairDemand(revalPlusReattest), 2, "an answer thread plus its blocking reattest demands two units");
+assert.equal(reserveRevalidationFloors(review, [review, revalPlusReattest]), 2, "reserve the re-validation's obligation size, not one floor");
+// The critical path is sized by its obligation, capped by what remains; a dilute residual share is raised to it.
+assert.equal(repairTarget(revalPlusReattest, floor / 4, 10 * floor, floor, 2), 2 * floor, "the re-validation gets its two-floor obligation, not the residual share");
+assert.equal(repairTarget(revalPlusReattest, floor / 4, floor + 1000, floor, 2), floor + 1000, "the obligation target is capped by what remains");
+assert.equal(repairTarget(revalPlusReattest, 3 * floor, 10 * floor, floor, 2), 3 * floor, "a share already above the obligation is kept");
+// A non-critical attempt keeps its plain share.
+assert.equal(repairTarget(review, floor / 4, 10 * floor, floor, 1), floor / 4, "an administrative attempt is not obligation-sized");
 
 console.log("PASS: horde-repair-reserve-test");
