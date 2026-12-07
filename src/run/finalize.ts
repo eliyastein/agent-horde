@@ -1,11 +1,13 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
 import {
+  blockingCitations,
   generatedArtifactWarnings,
   ledgerCitationWarnings,
   reportConsistencyWarnings,
   resourceCitations,
   resourceCitingMembers,
+  stripCitations,
 } from "../citations.js";
 import { errorMessage, oneLine } from "../format.js";
 import { freezeAcceptance } from "../collaboration-report.js";
@@ -442,6 +444,12 @@ async function produceDeliverable(
 ): Promise<void> {
   run.deliverable = await runDeliverable(state, run);
   if (!run.deliverable) return;
+  // Objectively-wrong citations (a missing resource, a nonexistent path, or a V# reviewing a
+  // different target or an earlier revision) are struck from the prose, not carried as an advisory
+  // the deliverable keeps standing on.
+  const blocking = blockingCitations(run, run.deliverable, ledgers.resources, ledgers.findings);
+  if (blocking.length > 0) run.deliverable = stripCitations(run.deliverable, blocking.map((issue) => issue.token)).text;
+  // The soft advisory warnings are recomputed over the struck text, so the blocking ones are gone.
   const warnings = generatedArtifactWarnings(
     run,
     "DELIVERABLE.md",
@@ -449,6 +457,14 @@ async function produceDeliverable(
     ledgers.resources,
     ledgers.findings,
   );
+  if (blocking.length > 0) {
+    const messages = blocking.map((issue) => `DELIVERABLE.md ${issue.message}`);
+    consistencyWarnings.push(...messages);
+    run.deliverable +=
+      `\n\n## Citation errors (removed)\n\n` +
+      `These citations were struck from the text above; the deliverable's claims must not rest on them.\n\n` +
+      messages.map((message) => `- ${message}`).join("\n");
+  }
   if (warnings.length > 0) {
     consistencyWarnings.push(...warnings);
     // A wall of low-confidence warnings makes the artifact less trustworthy.
