@@ -140,7 +140,7 @@ assert.deepEqual(slot.lifetime, { input: 10, output: 2, cacheRead: 100, cacheWri
 spend(0.3);
 assert.equal(slot.usage.cost, 0.3);
 assert.equal(slot.lifetime.cost, 0.6);
-assert.deepEqual(prompt.totalUsage([slot]), { turns: 1, input: 20, output: 4, cacheRead: 200, cacheWrite: 0, cost: 0.6 }, "totals read the lifetime figures");
+assert.deepEqual(prompt.totalUsage([slot]), { turns: 2, input: 20, output: 4, cacheRead: 200, cacheWrite: 0, cost: 0.6 }, "totals read the lifetime figures: turns and cost both span every session");
 console.log("PASS: horde-events-test lifetime usage");
 
 // The cache hit rate: cached over cached plus billed input, rounded; no input at all is 0%.

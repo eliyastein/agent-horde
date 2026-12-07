@@ -473,7 +473,7 @@ export function sumUsage(rows: ReadonlyArray<{ turns: number; usage: MemberUsage
   return totals;
 }
 
-/** Run totals over every session each member has had; turns count the current sessions only. */
+/** Run totals over every session each member has had; turns and usage both count every session. */
 /** Share of the budget held back for the wind-down, and the least it is held at, in dollars. */
 const RESERVE_FRACTION = 0.05;
 const RESERVE_FLOOR_USD = 0.05;
@@ -487,7 +487,7 @@ export function budgetReserve(budget: number): number {
 }
 
 export function totalUsage(members: MemberState[]): UsageTotals {
-  return sumUsage(members.map((m) => ({ turns: m.turns, usage: m.lifetime })));
+  return sumUsage(members.map((m) => ({ turns: m.lifetimeTurns ?? m.turns, usage: m.lifetime })));
 }
 
 /** `N turns, X in (Y cached, P% hit) / Z out, $cost`, shared by SUMMARY.md and REPORT.md. */
@@ -509,8 +509,8 @@ function memberSummarySection(
   memberPosts?: Map<string, string>,
 ): string[] {
   const lines = [`## ${m.name}: ${m.status}`, ""];
-  const tokens = `${formatTokens(m.usage.input)} in / ${formatTokens(m.usage.output)} out`;
-  lines.push(`${m.turns} turns, ${m.toolCalls} tool calls, ${tokens}, ${memberElapsed(m, now)}`);
+  const tokens = `${formatTokens(m.lifetime.input)} in / ${formatTokens(m.lifetime.output)} out`;
+  lines.push(`${m.lifetimeTurns ?? m.turns} turns, ${m.lifetimeToolCalls ?? m.toolCalls} tool calls, ${tokens}, ${memberElapsed(m, now)}`);
   if (stats) {
     lines.push(
       `${stats.findings} findings filed, reviewed ${stats.reviewed} findings by others (scoped: ${stats.fullScope} full, ` +

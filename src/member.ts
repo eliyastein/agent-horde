@@ -41,6 +41,10 @@ export interface MemberState {
   usage: MemberUsage;
   /** Usage across every session of this member slot; never reset. Totals and the budget read it. */
   lifetime: MemberUsage;
+  /** Turns across every session of this member slot; never reset, so the report counts all sessions. */
+  lifetimeTurns?: number | undefined;
+  /** Tool calls across every session of this member slot; never reset. */
+  lifetimeToolCalls?: number | undefined;
   lastText: string;
   finalText: string;
   /** In-progress assistant text retained if termination interrupts the final message. */
@@ -493,6 +497,7 @@ export function isRefusal(message: Record<string, unknown>): boolean {
 
 function applyAssistantMessageEnd(member: MemberState, message: Record<string, unknown>): void {
   member.turns++;
+  member.lifetimeTurns = (member.lifetimeTurns ?? 0) + 1;
   member.streaming = undefined;
   const usage = (message.usage ?? {}) as Record<string, unknown>;
   const num = (v: unknown): number => (typeof v === "number" ? v : 0);
@@ -552,6 +557,7 @@ export function applyEvent(member: MemberState, event: Record<string, unknown>):
       return;
     case "tool_execution_start":
       member.toolCalls++;
+      member.lifetimeToolCalls = (member.lifetimeToolCalls ?? 0) + 1;
       member.streaming = undefined;
       member.currentTool = typeof event.toolName === "string" ? event.toolName : "tool";
       member.currentArg = oneLine(summarizeToolArg(member.currentTool, event.args), 40);
