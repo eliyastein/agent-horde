@@ -48,7 +48,27 @@ const citations = await jiti.import("../src/citations.ts");
   // A deliverable with no bad citations blocks nothing.
   assert.deepEqual(citations.blockingCitations(run, "R1 holds the harness; see `artifacts/present-zz9.md`.", resources, []), []);
 
+  // Only the id citation is strippable from prose; the nonexistent path is surfaced, not excised.
+  const removable = citations.strippableCitations(blocking);
+  assert.deepEqual(removable.map((i) => i.token), ["R9"], "a nonexistent path is not struck from prose");
+
   fs.rmSync(tmp, { recursive: true, force: true });
+}
+
+// ---- strippableCitations keeps topical external filenames in the prose (the #143 over-strip) -----
+{
+  const issues = [
+    { token: "V280", message: "cites V280 next to F9, but V280 reviews A215" },
+    { token: "R9", message: "cites missing resource R9" },
+    { token: "ads.txt", message: "cites a path that does not exist: ads.txt" },
+    { token: "sellers.json", message: "cites a path that does not exist: sellers.json" },
+    { token: "recon/missing.md", message: "cites a path that does not exist: recon/missing.md" },
+  ];
+  assert.deepEqual(
+    citations.strippableCitations(issues).map((i) => i.token),
+    ["V280", "R9"],
+    "ads.txt, sellers.json and other paths are topical references and must not be struck from the deliverable",
+  );
 }
 
 console.log("ok horde-citation-strip-test");

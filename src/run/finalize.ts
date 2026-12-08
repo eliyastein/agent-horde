@@ -7,6 +7,7 @@ import {
   reportConsistencyWarnings,
   resourceCitations,
   resourceCitingMembers,
+  strippableCitations,
   stripCitations,
 } from "../citations.js";
 import { errorMessage, oneLine } from "../format.js";
@@ -448,8 +449,12 @@ async function produceDeliverable(
   // different target or an earlier revision) are struck from the prose, not carried as an advisory
   // the deliverable keeps standing on.
   const blocking = blockingCitations(run, run.deliverable, ledgers.resources, ledgers.findings);
-  if (blocking.length > 0) run.deliverable = stripCitations(run.deliverable, blocking.map((issue) => issue.token)).text;
-  // The soft advisory warnings are recomputed over the struck text, so the blocking ones are gone.
+  // Only unambiguous ids (V#, R#) are excised; a cited path is often a topical reference to an
+  // external file (ads.txt, sellers.json), so striking it would corrupt the sentence. A bad path
+  // stays in place and reappears below as an ordinary advisory instead.
+  const removed = strippableCitations(blocking);
+  if (removed.length > 0) run.deliverable = stripCitations(run.deliverable, removed.map((issue) => issue.token)).text;
+  // The soft advisory warnings are recomputed over the struck text, so the removed ids are gone.
   const warnings = generatedArtifactWarnings(
     run,
     "DELIVERABLE.md",
@@ -457,8 +462,8 @@ async function produceDeliverable(
     ledgers.resources,
     ledgers.findings,
   );
-  if (blocking.length > 0) {
-    const messages = blocking.map((issue) => `DELIVERABLE.md ${issue.message}`);
+  if (removed.length > 0) {
+    const messages = removed.map((issue) => `DELIVERABLE.md ${issue.message}`);
     consistencyWarnings.push(...messages);
     run.deliverable +=
       `\n\n## Citation errors (removed)\n\n` +

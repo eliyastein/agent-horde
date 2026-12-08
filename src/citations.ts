@@ -478,6 +478,16 @@ export function stripCitations(text: string, tokens: string[]): { text: string; 
 }
 
 /**
+ * The blocking citations whose token is safe to excise from prose: an unambiguous id (V#, R#). A
+ * path is excluded because a cited filename is as often a topical reference to an external file
+ * (`ads.txt`, `sellers.json`) as a claim that a local artifact exists; striking it corrupts the
+ * sentence, so a bad path is surfaced as an advisory rather than removed.
+ */
+export function strippableCitations(issues: CitationIssue[]): CitationIssue[] {
+  return issues.filter((issue) => /^[VR]\d+$/.test(issue.token));
+}
+
+/**
  * Non-owner members whose findings, evidence, reviews or leases name a resource. A member that
  * works in a shared lab rarely re-runs `horde resource`, so explicit reclaims alone undercount reuse.
  */
