@@ -290,6 +290,15 @@ const NEGATIVE_EXECUTION_CLAIM = [
 /** An explicit label that a step was deliberately not attempted, not asserted as a defect. */
 const NOT_ATTEMPTED_LABEL = /\bnot attempted\b|\bno attempt (?:was )?made\b|\bdid ?n(?:ot|'t) attempt\b/i;
 
+/**
+ * An environment block: the step could not run because a prerequisite was absent (a missing
+ * binary, dependency or runtime, or a `command not found`). That is an infrastructure note, not an
+ * un-executed-from-absence defect, so it clears the negative-execution claim like a deliberate
+ * "not attempted" label does (#127).
+ */
+const ENV_BLOCKED_LABEL =
+  /\bcommand not found\b|\benv[- ]blocked\b|\bnot installed\b|\b(?:dependenc(?:y|ies)|prerequisites?|binar(?:y|ies)|runtime|toolchain)\b[^.!?\n]{0,40}\b(?:absent|missing|unavailable|not installed)\b|\b(?:absent|missing|unavailable)\b[^.!?\n]{0,40}\b(?:dependenc(?:y|ies)|prerequisites?|binar(?:y|ies)|runtime|toolchain|command)\b/i;
+
 /** A recorded attempt: an exit or return status names a real invocation the claim can stand on. */
 const ATTEMPT_RECORD = /\bexit(?:ed)?(?:\s+(?:with\s+)?(?:status|code))?\s+\d+\b|\bexit\s+(?:status|code)\b|\breturn(?:ed)?\s+(?:code\s+)?\d+\b/i;
 
@@ -303,7 +312,7 @@ function executionClaimWarnings(label: string, text: string): string[] {
   const claims = (paragraph: string) => NEGATIVE_EXECUTION_CLAIM.some((pattern) => pattern.test(paragraph));
   const unsupported = text
     .split(/\n\s*\n/)
-    .some((paragraph) => claims(paragraph) && !NOT_ATTEMPTED_LABEL.test(paragraph) && !ATTEMPT_RECORD.test(paragraph));
+    .some((paragraph) => claims(paragraph) && !NOT_ATTEMPTED_LABEL.test(paragraph) && !ENV_BLOCKED_LABEL.test(paragraph) && !ATTEMPT_RECORD.test(paragraph));
   return unsupported
     ? [`${label} asserts a step was not executed with no recorded attempt (a command and its exit status) and no "not attempted" label; absence of a record is not proof of non-execution`]
     : [];
