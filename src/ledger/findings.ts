@@ -5,7 +5,7 @@ import type { ArtifactRecord, PeerMessage, ReviewRecord } from "./collaboration.
 import { formatClock } from "../format.js";
 import { RUN_HEADING } from "./board.js";
 import { registerConcern } from "./concerns.js";
-import { appendEntry, hordePaths, neutralizeHeadings, requireText, writeFileAtomic } from "./files.js";
+import { appendEntry, hordePaths, neutralizeHeadings, requireConclusion, requireText, writeFileAtomic } from "./files.js";
 import { withHordeLock } from "./lock.js";
 import { bestTextMatch, factAnchors, stripLeadingId } from "./text-match.js";
 
@@ -454,7 +454,7 @@ export async function addFinding(
   meta: FindingMeta = {},
 ): Promise<AddFindingResult> {
   meta = { ...meta, support: normalizeSupport(meta.support) };
-  const raw = stripLeadingId(requireText(text, "finding"));
+  const raw = stripLeadingId(requireConclusion(text, "finding"));
   const body = raw;
   const draft: FindingDraft = { runId, author, body, meta };
   return withHordeLock(hordeDir, author, () => {

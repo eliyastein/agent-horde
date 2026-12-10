@@ -2,7 +2,7 @@ import * as fs from "node:fs";
 import { randomUUID } from "node:crypto";
 import * as path from "node:path";
 import { oneLine } from "../format.js";
-import { appendEntry, boardEntry, hordePaths, requireText, writeFileAtomic } from "./files.js";
+import { appendEntry, boardEntry, hordePaths, requireConclusion, requireText, writeFileAtomic } from "./files.js";
 import { withHordeLock } from "./lock.js";
 
 /** A cooperative stop request written by the parent and read by member tools. */
@@ -267,7 +267,7 @@ export async function markSolved(
   pins: { cites?: Record<string, string>; findingsMark?: number } = {},
 ): Promise<{ signal: SolvedSignal; alreadySolved: boolean }> {
   // The full answer is stored untruncated; only the board line is shortened.
-  const full = requireText(text, "solved").trim();
+  const full = requireConclusion(text, "solved").trim();
   const line = oneLine(full, 300);
   const runDir = path.join(hordeDir, "runs", runId);
   return withHordeLock(hordeDir, member, () => {
