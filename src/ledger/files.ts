@@ -58,6 +58,12 @@ const CONCERNS_HEADER = [
   "",
 ].join("\n");
 
+/**
+ * The ledger basenames, in snapshot order. Freeze writes each to `snapshot/<name>.md` and the
+ * synthesis helpers read those copies back, so the two must agree; both derive the set from here.
+ */
+export const LEDGER_NAMES = ["BOARD", "FINDINGS", "IDEAS", "FACTS", "CLAIMS", "RESOURCES", "CONCERNS"] as const;
+
 export function hordePaths(hordeDir: string): HordePaths {
   return {
     dir: hordeDir,

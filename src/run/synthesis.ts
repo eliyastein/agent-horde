@@ -1,6 +1,7 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { oneLine } from "../format.js";
+import { LEDGER_NAMES } from "../ledger/files.js";
 import { childEnv, execPi, getPiInvocation } from "../member.js";
 import { parsePlannerOutput } from "./swarm.js";
 import { hordeLabel } from "./types.js";
@@ -72,21 +73,76 @@ function readOnlyInvocation(
   return getPiInvocation(args);
 }
 
-/** A run helper's invocation: ledger paths are swapped for the frozen snapshot when one exists. */
+/** Per-file and total byte caps for inlined helper content; a larger file stays on the read tool. */
+const INLINE_FILE_CAP = Number(process.env.PI_HORDE_INLINE_FILE_CAP) || 64_000;
+const INLINE_TOTAL_CAP = Number(process.env.PI_HORDE_INLINE_TOTAL_CAP) || 262_144;
+
+/** The frozen snapshot copy of a ledger when finalize wrote one, else the live ledger. */
+function frozenLedger(run: HordeRun, name: string): string {
+  const frozen = path.join(run.runDir, "snapshot", `${name}.md`);
+  return fs.existsSync(frozen) ? frozen : path.join(run.hordeDir, `${name}.md`);
+}
+
+/**
+ * Inline the given files' contents so a one-shot helper spends its model calls on synthesis rather
+ * than on reading frozen files it was handed. Content is frozen under `snapshot/` before the helper
+ * starts, so a tool round trip per file adds latency without adding information (#150). Returns the
+ * verbatim chunks and the files left for the read tool because they are past the caps; an absent or
+ * empty file is simply dropped.
+ */
+export function embedFiles(paths: string[]): { chunks: string[]; readInstead: string[] } {
+  const chunks: string[] = [];
+  const readInstead: string[] = [];
+  let total = 0;
+  for (const file of paths) {
+    let content: string;
+    try {
+      content = fs.readFileSync(file, "utf-8");
+    } catch {
+      continue; // absent: nothing to read or inline
+    }
+    const trimmed = content.trim();
+    if (trimmed === "") continue;
+    if (trimmed.length > INLINE_FILE_CAP || total + trimmed.length > INLINE_TOTAL_CAP) {
+      readInstead.push(file);
+      continue;
+    }
+    total += trimmed.length;
+    chunks.push(`===== ${file} =====\n${trimmed}`);
+  }
+  return { chunks, readInstead };
+}
+
+/** A run helper's invocation: frozen ledgers and run files are inlined, the rest left to the read tool. */
 function helperInvocation(
   run: HordeRun,
   sessionDir: string,
   systemPrompt: string,
   task: string,
 ): { command: string; args: string[] } {
-  for (const name of ["BOARD", "FINDINGS", "IDEAS", "FACTS", "CLAIMS", "RESOURCES", "CONCERNS"]) {
-    const frozen = path.join(run.runDir, "snapshot", `${name}.md`);
-    if (fs.existsSync(frozen)) task = task.split(path.join(run.hordeDir, `${name}.md`)).join(frozen);
-  }
-  task += `\nRead ${path.join(run.runDir, "ACCEPTANCE.md")} and ${path.join(run.runDir, "COLLABORATION.md")} when present. ` +
-    "Use the frozen acceptance snapshot. Exclude unreviewed, disputed or stale artifacts from recommended runnable outputs. " +
+  const ledgerFiles = LEDGER_NAMES.map((name) => frozenLedger(run, name));
+  // Point any surviving read-tool reference at the frozen copy, for a ledger too large to inline.
+  LEDGER_NAMES.forEach((name, index) => {
+    const frozen = ledgerFiles[index];
+    const live = path.join(run.hordeDir, `${name}.md`);
+    if (frozen !== live) task = task.split(live).join(frozen);
+  });
+  const files = [
+    ...ledgerFiles,
+    ...["REPORT", "SUMMARY", "ACCEPTANCE", "COLLABORATION", "SYSTEM", "TASK", "ANSWER", "DELIVERABLE", "PLAN"].map((name) =>
+      path.join(run.runDir, `${name}.md`),
+    ),
+  ];
+  const { chunks, readInstead } = embedFiles(files);
+  task += `\nThe frozen acceptance snapshot governs: exclude unreviewed, disputed or stale artifacts from recommended runnable outputs. ` +
     "acceptedDocuments establishes document-criteria review only; recommend runnable outputs only from acceptedRunnableArtifacts. Preserve recorded peer confirmation even if acceptance remains incomplete. " +
     "Disclose partial checks and unresolved coverage. Legacy verified labels alone do not establish a full reproduction.";
+  if (readInstead.length) {
+    task += `\nRead these with the read tool (too large to include inline): ${readInstead.join(", ")}.`;
+  }
+  if (chunks.length) {
+    task += `\n\nThe files below are included verbatim; do not re-read a file that appears here.\n\n${chunks.join("\n\n")}`;
+  }
   return readOnlyInvocation(path.join(run.runDir, sessionDir), run.model, systemPrompt, task);
 }
 
@@ -94,7 +150,7 @@ function postmortemTask(run: HordeRun): string {
   return [
     `Audit the completed horde run ${run.id} and report defects or improvements in the horde`,
     `logic and its output. The task the horde was given: ${oneLine(run.prompt, 400)}`,
-    `Read these files with the read tool:`,
+    `These files are included inline below (listed here for reference); do not re-read a file that appears inline:`,
     `- ${path.join(run.runDir, "REPORT.md")}`,
     `- ${path.join(run.runDir, "SYSTEM.md")}`,
     `- ${path.join(run.runDir, "SUMMARY.md")}`,
@@ -150,7 +206,7 @@ export function deliverableTask(run: HordeRun): string {
     run.prompt,
     ``,
     ...(run.slice ? [`This horde owned one workstream of that task: ${run.slice}`, `Deliver that workstream's part of the answer.`, ``] : []),
-    `Read these with the read tool:`,
+    `These files are included inline below (listed here for reference); do not re-read a file that appears inline:`,
     `- ${path.join(run.runDir, "REPORT.md")}`,
     `- ${path.join(run.runDir, "SUMMARY.md")}`,
     `- ${path.join(run.hordeDir, "FINDINGS.md")}`,

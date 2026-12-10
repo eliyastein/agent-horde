@@ -41,11 +41,23 @@ interface CollaborationCommand {
 }
 
 function evidenceRefs(state: CollaborationState, refs: string[] = []): string[] {
+  const resolved: string[] = [];
   for (const id of refs) {
-    if (state.evidence.some((e) => e.id === id)) continue;
-    // A review is the record members most want to cite; it already names the evidence it rests on.
+    if (state.evidence.some((e) => e.id === id)) {
+      resolved.push(id);
+      continue;
+    }
+    // A review already names the evidence it rests on, so a member who cites the V# instead of its
+    // E# is accepted and resolved to that evidence rather than rejected into a retry (#150). A
+    // review with no evidence has nothing to stand in for and is still refused.
     const review = state.reviews.find((r) => r.id === id);
-    if (review) throw new Error(`horde: ${id} is a review, not evidence; cite its evidence instead: ${review.evidence.join(", ") || "none recorded"}`);
+    if (review) {
+      if (review.evidence.length === 0) {
+        throw new Error(`horde: ${id} is a review with no recorded evidence to cite; attach evidence to its target first`);
+      }
+      resolved.push(...review.evidence);
+      continue;
+    }
     // Evidence ids share the event counter, so the E# of the event that recorded V#, A# or Q# is
     // the guess a member makes when it knows the record but not its evidence.
     const recorded = recordedAtEvent(state, id);
@@ -53,7 +65,9 @@ function evidenceRefs(state: CollaborationState, refs: string[] = []): string[] 
     const kind = /^[A-Z]\d+$/.test(id) && !id.startsWith("E") ? `; ${id} is not evidence, refs take E# ids (attach evidence first, or name ${id} as the target)` : "";
     throw new Error(`horde: unknown evidence ${id}${kind}`);
   }
-  return refs;
+  // A member may cite both a review and its evidence, or two reviews sharing evidence; keep the
+  // first mention of each E# so parents and revision checks see each exactly once.
+  return [...new Set(resolved)];
 }
 
 function recordedAtEvent(state: CollaborationState, id: string): { id: string; hint: string } | undefined {

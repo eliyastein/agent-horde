@@ -3,9 +3,10 @@ import * as path from "node:path";
 import { artifactAccepted, artifactLimits, blockingMessages, collaborationState, neverDelivered, openMessages, partialArtifactReviews } from "./ledger/collaboration.js";
 import type { ArtifactRecord, CollaborationState, OperatorMessage, PeerMessage } from "./ledger/collaboration.js";
 import { readEvents } from "./ledger/events.js";
+import type { HordeEvent } from "./ledger/events.js";
 import { findingReviewState, findingRevision, listFindingsForRun } from "./ledger/findings.js";
 import { listIdeas } from "./ledger/ideas.js";
-import { writeFileAtomic } from "./ledger/files.js";
+import { LEDGER_NAMES, writeFileAtomic } from "./ledger/files.js";
 import { currentTarget, hashText, targetInfo } from "./tool/collaboration-target.js";
 
 export interface CollaborationReport {
@@ -13,6 +14,12 @@ export interface CollaborationReport {
   sequence: number;
   state: CollaborationState;
   issues: string[];
+  /**
+   * Blocking messages reclassified at freeze because no recipient ever received them: they cannot
+   * be an objection anyone could answer, so they are recorded here instead of held against
+   * acceptance (#150). Empty before the run ends, when an undelivered blocker may still be delivered.
+   */
+  notes: string[];
   /** Limits the accepting reviews disclosed outside each accepted artifact's criteria. */
   limits: string[];
   acceptedArtifacts: string[];
@@ -21,7 +28,35 @@ export interface CollaborationReport {
   metrics: Record<string, number>;
 }
 
-function dependencyProblem(hordeDir: string, runId: string, state: CollaborationState, dependency: ArtifactRecord["dependencies"][number], ancestors: Set<string>): string | undefined {
+/**
+ * The start time of the solve proposal still standing at the end of the run, or undefined when none
+ * stands. Walking the solve lifecycle in order, a `solved-proposed` or `solved-reopened` sets the
+ * standing proposal and a later `solved-withdrawn` or `solved-contested` clears it; whatever is set
+ * after the last such event is what held at freeze. Used to bound which late undelivered blockers
+ * are wind-down noise (#150), so a run with no standing proposal excuses nothing.
+ */
+function standingSolveProposalAt(events: HordeEvent[]): number | undefined {
+  let at: number | undefined;
+  for (const event of events) {
+    if (event.action === "solved-proposed" || event.action === "solved-reopened") at = Date.parse(event.at);
+    else if (event.action === "solved-withdrawn" || event.action === "solved-contested") at = undefined;
+  }
+  return at;
+}
+
+/** The shared read context for acceptance checks: the run, its state, and the excused blockers. */
+interface ReportContext {
+  hordeDir: string;
+  runId: string;
+  state: CollaborationState;
+  /** The run's blocking messages, computed once and shared across the artifact/dependency walk. */
+  blockers: PeerMessage[];
+  /** Blocking message ids reclassified as infra notes, so acceptance ignores them (#150). */
+  excused: Set<string>;
+}
+
+function dependencyProblem(rc: ReportContext, dependency: ArtifactRecord["dependencies"][number], ancestors: Set<string>): string | undefined {
+  const { hordeDir, runId, state, blockers, excused } = rc;
   const ctx = { hordeDir, runId, actor: "parent" };
   const { target, revision } = dependency;
   let current: string;
@@ -33,19 +68,20 @@ function dependencyProblem(hordeDir: string, runId: string, state: Collaboration
     return `dependency ${target} unavailable: ${error instanceof Error ? error.message : String(error)}`;
   }
   if (current !== revision) return `dependency ${target} changed`;
-  if (blockingMessages(state).some((m) => m.target === target)) return `dependency ${target} disputed`;
+  if (blockers.some((m) => m.target === target && !excused.has(m.id))) return `dependency ${target} disputed`;
   const latest = new Map(state.reviews.filter((r) => r.target === target && r.revision === revision).map((r) => [r.actor, r]));
   if ([...latest.values()].some((r) => r.verdict === "refutes")) return `dependency ${target} refuted`;
   const parent = state.artifacts.find((a) => a.id === target);
-  if (parent && artifactProblem(hordeDir, runId, state, parent, ancestors)) return `dependency artifact ${target} is not accepted`;
+  if (parent && artifactProblem(rc, parent, ancestors)) return `dependency artifact ${target} is not accepted`;
   return undefined;
 }
 
-function artifactProblem(hordeDir: string, runId: string, state: CollaborationState, artifact: ArtifactRecord, visited = new Set<string>()): string | undefined {
+function artifactProblem(rc: ReportContext, artifact: ArtifactRecord, visited = new Set<string>()): string | undefined {
+  const { hordeDir, runId, state, blockers, excused } = rc;
   if (visited.has(artifact.id)) return "cyclic artifact dependency";
   const ancestors = new Set([...visited, artifact.id]);
   for (const dependency of artifact.dependencies) {
-    const problem = dependencyProblem(hordeDir, runId, state, dependency, ancestors);
+    const problem = dependencyProblem(rc, dependency, ancestors);
     if (problem) return problem;
   }
   try {
@@ -55,7 +91,7 @@ function artifactProblem(hordeDir: string, runId: string, state: CollaborationSt
   } catch { return "published file unavailable"; }
   // A blocker is named as such: the acceptance text is read by members and the deliverable, and
   // "needs a review" sent them after a review that already existed.
-  const blocker = blockingMessages(state).find((m) => m.target === artifact.id);
+  const blocker = blockers.find((m) => m.target === artifact.id && !excused.has(m.id));
   if (blocker) return `blocked by ${blocker.id} (${blocker.state} blocking ${blocker.kind} from ${blocker.sender}${neverDelivered(blocker) ? ", never delivered" : ""})`;
   if (artifactAccepted(state, artifact)) return undefined;
   // A partial review is coverage debt, not an objection: the acceptance names what it left
@@ -67,14 +103,35 @@ function artifactProblem(hordeDir: string, runId: string, state: CollaborationSt
   return partial.length ? `${need}; ${partial.join("; ")}` : need;
 }
 
-export function loadCollaborationReport(hordeDir: string, runId: string): CollaborationReport {
+export function loadCollaborationReport(hordeDir: string, runId: string, terminal = false): CollaborationReport {
   const events = readEvents(hordeDir, runId);
   const state = collaborationState(hordeDir, runId);
-  const issues = blockingMessages(state).map((m) => `${m.id} ${m.target}: ${m.state} blocking ${m.kind}${neverDelivered(m) ? " (never delivered)" : ""}`);
+  const blockers = blockingMessages(state);
+  // A blocker raised during the proposal that is still standing at freeze, and never delivered to
+  // any recipient, is wind-down-race noise nobody could answer, not a dispute from active work; at
+  // freeze it is an infra note, not an acceptance blocker (#150). The exemption is anchored to the
+  // proposal actually in effect at the end: the last `solved-proposed`/`solved-reopened` that no
+  // later withdrawal or contest cleared. If no proposal still stands, nothing is excused, so a
+  // dispute raised during work that continued past a withdrawn proposal is never dropped. Finalize
+  // runs only after every member has exited, so an undelivered blocker here is genuinely
+  // undeliverable, and before the run ends (non-terminal) nothing is excused at all.
+  const standingProposalAt = terminal ? standingSolveProposalAt(events) : undefined;
+  const excused = new Set(
+    standingProposalAt === undefined
+      ? []
+      : blockers.filter((m) => neverDelivered(m) && Date.parse(m.createdAt) >= standingProposalAt).map((m) => m.id),
+  );
+  const notes = blockers
+    .filter((m) => excused.has(m.id))
+    .map((m) => `infra: ${m.id} ${m.target}: blocking ${m.kind} from ${m.sender} was raised under the standing solve proposal and never delivered before the run ended; not counted against acceptance`);
+  const issues = blockers
+    .filter((m) => !excused.has(m.id))
+    .map((m) => `${m.id} ${m.target}: ${m.state} blocking ${m.kind}${neverDelivered(m) ? " (never delivered)" : ""}`);
+  const rc: ReportContext = { hordeDir, runId, state, blockers, excused };
   const acceptedArtifacts: string[] = [];
   const limits: string[] = [];
   for (const artifact of state.artifacts) {
-    const problem = artifactProblem(hordeDir, runId, state, artifact);
+    const problem = artifactProblem(rc, artifact);
     if (problem) {
       issues.push(`${artifact.id}@${artifact.hash}: ${problem}; exclude from recommended ${artifact.kind === "document" ? "document" : "runnable"} outputs`);
       continue;
@@ -95,9 +152,9 @@ export function loadCollaborationReport(hordeDir: string, runId: string): Collab
   const delays = messages.flatMap((m) => Object.values(m.deliveries).slice(0, 1).map((time) => Date.parse(time) - Date.parse(m.createdAt)));
   const acceptedDocuments = state.artifacts.filter((a) => a.kind === "document" && acceptedArtifacts.includes(a.id)).map((a) => a.id);
   const acceptedRunnableArtifacts = acceptedArtifacts.filter((id) => !acceptedDocuments.includes(id));
-  return { runId, sequence: state.seq, state, issues, limits, acceptedArtifacts, acceptedDocuments, acceptedRunnableArtifacts, metrics: {
+  return { runId, sequence: state.seq, state, issues, notes, limits, acceptedArtifacts, acceptedDocuments, acceptedRunnableArtifacts, metrics: {
     events: events.length, rejected: events.filter((e) => e.outcome === "rejected").length,
-    unresolved: openMessages(state).length, blocking: blockingMessages(state).length,
+    unresolved: openMessages(state).length, blocking: blockers.length,
     resolvedChallenges: messages.filter((m) => m.kind === "challenge" && m.state === "resolved").length,
     deferredChallenges: messages.filter((m) => m.kind === "challenge" && m.state === "deferred").length,
     openChallenges: messages.filter((m) => m.kind === "challenge" && m.state !== "resolved" && m.state !== "deferred").length,
@@ -140,6 +197,7 @@ function collaborationMarkdown(report: CollaborationReport, findingRevisions: Ma
   return [
     `# Collaboration ${report.runId}`, `\nEvent high-water mark: ${report.sequence}. Delivery records context insertion, not comprehension.`,
     "\n## Acceptance issues", ...(report.issues.length ? report.issues.map((i) => `- ${i}`) : ["- No protocol-level issues recorded; task acceptance still requires coverage and review."]),
+    ...(report.notes.length ? ["\n## Infra notes (not counted against acceptance)", ...report.notes.map((n) => `- ${n}`)] : []),
     "\n## Accepted with limits", ...(report.limits.length ? report.limits.map((l) => `- ${l}`) : ["- none disclosed"]),
     ...(state.operatorMessages.length ? ["\n## Operator instructions", ...state.operatorMessages.map(operatorMarkdown)] : []),
     "\n## Questions, challenges and handoffs", ...state.messages.map(messageMarkdown),
@@ -153,7 +211,7 @@ function collaborationMarkdown(report: CollaborationReport, findingRevisions: Ma
 
 /** Freeze all synthesis inputs together after workers/repair sessions have exited. */
 export function freezeAcceptance(hordeDir: string, runId: string, startIdeaId = 0): { status: string; hash: string; issues: string[] } {
-  const report = loadCollaborationReport(hordeDir, runId);
+  const report = loadCollaborationReport(hordeDir, runId, true);
   const findings = listFindingsForRun(hordeDir, runId);
   const ideas = listIdeas(hordeDir);
   const issues = [...report.issues];
@@ -165,17 +223,19 @@ export function freezeAcceptance(hordeDir: string, runId: string, startIdeaId = 
     if (check.status === "disputed") issues.push(`${check.target}: current revision has a refuting review`);
   }
   const runDir = path.join(hordeDir, "runs", runId);
-  const snapshot = { report, findings, findingReviews, ideas, issues, limits: report.limits };
+  const snapshot = { report, findings, findingReviews, ideas, issues, notes: report.notes, limits: report.limits };
   const hash = hashText(JSON.stringify(snapshot));
+  // Infra notes (e.g. an undelivered late blocker) record what happened without holding acceptance.
   const status = issues.length ? "incomplete" : "reviewed";
   const findingRevisions = new Map(findings.map((f) => [`F${f.id}`, findingRevision(f)]));
   writeFileAtomic(path.join(runDir, "COLLABORATION.md"), collaborationMarkdown(report, findingRevisions));
   writeFileAtomic(path.join(runDir, "ACCEPTANCE.json"), JSON.stringify({ ...snapshot, hash, status }, null, 2));
   const limitsSection = report.limits.length ? `\n\n## Accepted with limits\n\n${report.limits.map((l) => `- ${l}`).join("\n")}` : "";
-  writeFileAtomic(path.join(runDir, "ACCEPTANCE.md"), `# Acceptance ${runId}\n\nStatus: ${status}\nSnapshot: ${hash}\nEvent sequence: ${report.sequence}\n\n${issues.map((i) => `- ${i}`).join("\n")}${limitsSection}\n`);
+  const notesSection = report.notes.length ? `\n\n## Infra notes (not counted against acceptance)\n\n${report.notes.map((n) => `- ${n}`).join("\n")}` : "";
+  writeFileAtomic(path.join(runDir, "ACCEPTANCE.md"), `# Acceptance ${runId}\n\nStatus: ${status}\nSnapshot: ${hash}\nEvent sequence: ${report.sequence}\n\n${issues.map((i) => `- ${i}`).join("\n")}${limitsSection}${notesSection}\n`);
   const dir = path.join(runDir, "snapshot");
   fs.mkdirSync(dir, { recursive: true });
-  for (const name of ["BOARD", "FINDINGS", "IDEAS", "FACTS", "CLAIMS", "RESOURCES", "CONCERNS"]) {
+  for (const name of LEDGER_NAMES) {
     const file = path.join(hordeDir, `${name}.md`);
     if (fs.existsSync(file)) writeFileAtomic(path.join(dir, `${name}.md`), fs.readFileSync(file, "utf8"));
   }

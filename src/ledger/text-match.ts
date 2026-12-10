@@ -128,6 +128,20 @@ interface TextMatch {
   shared: number;
 }
 
+/**
+ * Two texts that each carry a hard identifier (a file path, a CL/bug id, a snake_case symbol) and
+ * share none of them name different work items, even when their other words are a shared template:
+ * "extractor for samples/dusk/a.json" beside "extractor for samples/ashfall/a.json" overlaps
+ * heavily on the template words yet is distinct work. A differing hard identifier is a hard
+ * distinguisher, the mirror of a shared one forcing a match, so such a pair is never a duplicate
+ * however high its token overlap. When either side names no identifier, token similarity decides.
+ */
+function conflictingIdentifiers(a: Set<string>, b: Set<string>): boolean {
+  if (a.size === 0 || b.size === 0) return false;
+  for (const key of a) if (b.has(key)) return false;
+  return true;
+}
+
 export function bestTextMatch(existing: string[], target: string): TextMatch | undefined {
   const targetTokens = dedupTokens(target);
   const targetKeys = dedupIdentifiers(target);
@@ -137,6 +151,7 @@ export function bestTextMatch(existing: string[], target: string): TextMatch | u
     match.identifier ? 2 : Math.max(match.jaccard, match.overlap);
   existing.forEach((text, index) => {
     const keys = dedupIdentifiers(text);
+    if (conflictingIdentifiers(targetKeys, keys)) return;
     const identifier = [...targetKeys].some((key) => keys.has(key));
     const other = dedupTokens(text);
     const shared = [...targetTokens].filter((token) => other.has(token)).length;
