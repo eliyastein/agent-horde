@@ -55,6 +55,10 @@
     "oxlint": "1.88.0",
     "typescript": "7.0.2"
   },
+  "overrides": {
+    "cross-spawn": "7.1.2",
+    "minimatch": "11.0.12"
+  },
   "publishConfig": {
     "access": "public"
   }

@@ -1,6 +1,7 @@
 // Regressions for issue #37 (post-mortem of a run whose answer state outlived its withdrawal):
-// A. a validated proposal withdrawn for an amended citation stops reporting the validation
-// B. a proposal pins the artifacts it cites; a republish withdraws it like an amend
+// A. an amended cited finding re-pins the proposal and keeps it pending; the carried validation
+//    drops, so a member must validate the re-pinned revision afresh (#151 item 4 refined A)
+// B. a proposal pins the artifacts it cites; a republish re-pins it like an amend (#151 item 4)
 // C. date and placeholder path templates, and URL paths with hyphenated segments, are not
 //    existence-checked as local files
 // D. a repair round ends early when the only blocking work left is a served member's recheck
@@ -51,7 +52,7 @@ let concernN = 0;
 const fileFinding = async (runId, author, text) =>
   (await findings.addFinding(hordeDir, runId, author, text, { concern: `concern-${++concernN}`, concernDef: `component ${concernN}`, concernNew: true })).finding;
 
-// ---- A. validated, then withdrawn: ANSWER.md drops the validation --------------------------------
+// ---- A. an amended citation re-pins the proposal and keeps it pending ----------------------------
 {
   const runId = "20261101-120001";
   const runDir = await makeRun(runId);
@@ -59,7 +60,8 @@ const fileFinding = async (runId, author, text) =>
   await act(runId, "member-1", { action: "solved", text: `The campaign reports to agilekit.com (F${f1.id})` });
   const run = fakeRun(runId, runDir);
   solved.checkSolved(run, ctxStub);
-  await act(runId, "member-3", { action: "confirm-solved", text: "decoded it myself", revision: run.solved.revision });
+  const firstRevision = run.solved.revision;
+  await act(runId, "member-3", { action: "confirm-solved", text: "decoded it myself", revision: firstRevision });
   solved.checkSolved(run, ctxStub);
   assert.equal(run.solvedValidatedBy, "member-3");
   assert.ok(!run.solvedCommitted, "unreviewed findings hold the commit while others run");
@@ -67,19 +69,28 @@ const fileFinding = async (runId, author, text) =>
 
   await findings.amendFinding(hordeDir, runId, "member-2", { id: f1.id, text: "The campaign endpoint is agilekit.co\ndecoded from the archive, TLD corrected", note: "TLD misread" });
   solved.checkSolved(run, ctxStub);
-  assert.equal(run.solved, undefined, "the proposal citing the amended finding was withdrawn");
-  assert.equal(run.solvedValidatedBy, undefined);
+  // The cited finding still names live evidence, so the proposal is re-pinned to the current
+  // revision and kept pending, not withdrawn; the carried validation drops with the revision bump.
+  assert.equal(run.solved?.member, "member-1", "the proposal stands, re-pinned, not withdrawn");
+  assert.notEqual(run.solved.revision, firstRevision, "the re-pin is a new revision a stale confirmation cannot validate");
+  assert.equal(run.solvedValidatedBy, undefined, "the prior validation does not carry to the re-pinned revision");
+  assert.deepEqual(
+    findings.staleAnswerCitations(findings.listFindingsForRun(hordeDir, runId), run.solved.text, run.solved.cites, []),
+    [],
+    "the re-pinned citation names the current revision",
+  );
   const status = answerStatus(runDir);
-  assert.equal(status, `withdrawn: it cites amended F${f1.id}; no validation carries over and no proposal is pending`);
+  assert.match(status, new RegExp(`^re-pinned to current revisions; it cites amended F${f1.id}; awaiting validation`));
   assert.doesNotMatch(status, /validated by/);
-  assert.match(fs.readFileSync(path.join(runDir, "ANSWER.md"), "utf8"), /reports to agilekit\.com/, "the withdrawn text stays on record");
+  assert.match(fs.readFileSync(path.join(runDir, "ANSWER.md"), "utf8"), /reports to agilekit\.com/, "the proposal text stays on record");
 
-  // A fresh proposal replaces the withdrawn status.
-  await act(runId, "member-1", { action: "solved", text: `The campaign reports to agilekit.co (F${f1.id})` });
-  assert.equal(answerStatus(runDir), "proposed; awaiting validation");
+  // A validator confirms the re-pinned proposal against the current finding.
+  await act(runId, "member-3", { action: "confirm-solved", text: "re-checked the corrected TLD", revision: run.solved.revision });
+  solved.checkSolved(run, ctxStub);
+  assert.equal(run.solvedValidatedBy, "member-3", "the re-pinned proposal validates afresh");
 }
 
-// ---- B. artifact citations are pinned; a republish withdraws the proposal ------------------------
+// ---- B. artifact citations are pinned; a republish re-pins the proposal --------------------------
 {
   const runId = "20261101-120002";
   const runDir = await makeRun(runId);
@@ -90,17 +101,26 @@ const fileFinding = async (runId, author, text) =>
   assert.deepEqual(signals.readSolved(runDir).cites, { [doc.id]: doc.hash }, "the proposal pins the artifact revision");
   const run = fakeRun(runId, runDir);
   solved.checkSolved(run, ctxStub);
+  const firstRevision = run.solved.revision;
   assert.equal(run.solved?.member, "member-1", "an unchanged artifact keeps the proposal");
 
   write("# playbook\n\nprobe agilekit.co\n");
   const next = (await command(runId, "member-1", { action: "artifact", target: doc.id, revision: doc.hash, artifactPath: "artifacts/playbook.md", artifactKind: "document", criteria: "accurate and sourced" })).artifact;
   assert.equal(next.id, doc.id);
   assert.notEqual(next.hash, doc.hash);
-  await assert.rejects(act(runId, "member-2", { action: "confirm-solved", text: "agreed" }), new RegExp(`the pending answer cites republished ${doc.id}; it cannot be validated until member-1 re-proposes`));
+  // Before the parent re-pins, a validator is told to wait for the re-pin, not to force a re-propose.
+  await assert.rejects(act(runId, "member-2", { action: "confirm-solved", text: "agreed" }), new RegExp(`the pending answer cites republished ${doc.id}; wait for it to be re-pinned`));
   solved.checkSolved(run, ctxStub);
-  assert.equal(run.solved, undefined, "the proposal citing the republished artifact was withdrawn");
-  assert.match(answerStatus(runDir), new RegExp(`^withdrawn: it cites republished ${doc.id}`));
-  assert.match(fs.readFileSync(path.join(hordeDir, "BOARD.md"), "utf8"), new RegExp(`SOLVED proposal by member-1 withdrawn: it cites republished ${doc.id}`));
+  assert.equal(run.solved?.member, "member-1", "the republished artifact re-pins the proposal, not withdraws it");
+  assert.notEqual(run.solved.revision, firstRevision, "the re-pin is a new revision");
+  assert.deepEqual(run.solved.cites, { [doc.id]: next.hash }, "the artifact citation is re-pinned to the current hash");
+  assert.match(answerStatus(runDir), new RegExp(`^re-pinned to current revisions; it cites republished ${doc.id}; awaiting validation`));
+  assert.match(fs.readFileSync(path.join(hordeDir, "BOARD.md"), "utf8"), /SOLVED proposal by member-1 re-pinned to the current revisions/);
+
+  // After the re-pin the validator confirms against the current artifact.
+  await act(runId, "member-2", { action: "confirm-solved", text: "checked the updated playbook", revision: run.solved.revision });
+  solved.checkSolved(run, ctxStub);
+  assert.equal(run.solvedValidatedBy, "member-2", "the re-pinned proposal validates against the current artifact");
 
   assert.deepEqual(findings.staleAnswerCitations([], `see ${doc.id}`, { [doc.id]: next.hash }, [next]), [], "the current revision is not stale");
   assert.deepEqual(findings.staleAnswerCitations([], `see ${doc.id}`, { A999: "x" }, [next]), [], "an unknown pinned artifact is ignored");

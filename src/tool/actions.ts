@@ -536,7 +536,16 @@ async function confirmSolvedAction(ctx: ActionContext): Promise<ActionResult> {
   const runId = requireRun(ctx);
   const proposal = readSolved(path.join(ctx.hordeDir, "runs", runId));
   const stale = proposal ? staleAnswer(ctx, proposal) : undefined;
-  if (stale) throw new Error(`horde: the pending answer ${stale}; it cannot be validated until ${proposal?.member} re-proposes against the current findings`);
+  if (stale) {
+    // A superseded cited finding needs a changed answer; an amended finding or republished artifact
+    // still names live evidence, so the parent re-pins the proposal to the current revision and a
+    // validator confirms the refreshed proposal rather than waiting for a hand re-proposal (#151 item 4).
+    throw new Error(
+      /\bsuperseded\b/.test(stale)
+        ? `horde: the pending answer ${stale}; it cannot be validated until ${proposal?.member} re-proposes against the current findings`
+        : `horde: the pending answer ${stale}; wait for it to be re-pinned to the current revision, then validate the refreshed proposal`,
+    );
+  }
   const unsettled = proposal ? unsettledAnswerFacts(ctx, proposal.text) : undefined;
   if (unsettled) throw new Error(`horde: the pending answer ${unsettled}; close the idea or resolve the claim before validating it`);
   const answer = await confirmSolved(ctx.hordeDir, runId, ctx.member, ctx.params.text, ctx.params.revision);

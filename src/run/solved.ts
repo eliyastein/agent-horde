@@ -4,7 +4,7 @@ import { loadCollaborationReport } from "../collaboration-report.js";
 import { openMessages } from "../ledger/collaboration.js";
 import { postBoard } from "../ledger/board.js";
 import { unsettledFactCitations } from "../ledger/facts.js";
-import { answerOmittedFor, answerStaleFor, unverifiedFindings } from "../ledger/findings.js";
+import { answerObjection, answerOmittedFor, answerStaleChanges, answerStaleFor, repinnedCitations, unverifiedFindings } from "../ledger/findings.js";
 import { listIdeas } from "../ledger/ideas.js";
 import {
   archiveSolved, carryConfirmation, clearCleanStop, clearSolved, contestBlockers, readSolvedState, reopenSolved,
@@ -170,6 +170,38 @@ function withdrawStale(run: HordeRun, proposal: SolvedSignal, reason: string): v
     `SOLVED proposal by ${proposal.member} withdrawn: it ${reason}. ${proposal.member}, or any other member: propose again citing the current findings.`,
   );
   clearProposal(run);
+  refreshRun(run);
+}
+
+/**
+ * A proposal whose cited findings were amended, or whose cited artifacts were republished, still
+ * names live evidence: re-pin its citations to the current revisions and keep it pending rather
+ * than withdrawing it and forcing the proposer to re-propose by hand (#151 item 4). The re-pin is a
+ * new revision, so a confirmation of the prior one cannot validate it - the proposal must be
+ * re-validated against the current evidence, but it is not discarded. A superseded cited finding is
+ * handled by `withdrawStale` instead, since the result it named was replaced.
+ */
+function repinStale(run: HordeRun, proposal: SolvedSignal, reason: string): void {
+  const cites = repinnedCitations(run.hordeDir, run.id, proposal.text);
+  // Drop the prior revision's confirmation before re-pinning: a new revision needs a fresh
+  // validation, and a lingering confirm would let `confirmSolved` short-circuit as already-validated.
+  clearSolved(run.runDir);
+  const signal = reopenSolved(run.runDir, run.id, { ...proposal, cites }, `re-pinned to current revisions; it ${reason}; awaiting validation`);
+  run.solved = signal;
+  run.solvedConfirmation = undefined;
+  run.solvedValidatedBy = undefined;
+  run.solvedValidatedAt = undefined;
+  run.solvedCommitted = false;
+  run.solvedVerificationNotice = undefined;
+  run.solvedOmittedNoted = undefined;
+  void recordLifecycle(run, "solved-reopened", { member: signal.member, reason: `re-pinned: it ${reason}`, revision: signal.revision });
+  safeNotify(run, `horde ${run.id}: solved proposal re-pinned to current evidence; it ${reason}`, "info");
+  void postBoard(
+    run.hordeDir,
+    "parent",
+    `SOLVED proposal by ${signal.member} re-pinned to the current revisions (it ${reason}); it stands pending re-validation. ` +
+      "Another member: validate with 'horde confirm-solved' or refute it with 'horde contest-solved'.",
+  );
   refreshRun(run);
 }
 
@@ -396,10 +428,16 @@ export function checkSolved(run: HordeRun, ctx: ExtensionCommandContext): void {
     dropContested(run, solved, state.contest);
     return;
   }
-  const stale = answerStaleFor(run.hordeDir, run.id, solved);
-  if (stale && !run.solvedCommitted) {
-    withdrawStale(run, solved, stale);
-    return;
+  if (!run.solvedCommitted) {
+    const { superseded, moved } = answerStaleChanges(run.hordeDir, run.id, solved);
+    if (superseded.length > 0) {
+      withdrawStale(run, solved, answerObjection([...superseded, ...moved], []) ?? "cites changed evidence");
+      return;
+    }
+    if (moved.length > 0) {
+      repinStale(run, solved, answerObjection(moved, []) ?? "cites amended evidence");
+      return;
+    }
   }
   noteOmittedFindings(run, solved);
   const validator =
