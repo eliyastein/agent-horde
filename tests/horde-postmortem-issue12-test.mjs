@@ -207,15 +207,18 @@ const ctxStub = { ui: { notify: () => {} }, hasUI: false };
   assert.ok(!fs.existsSync(path.join(runDir, ".solved")));
   assert.match(fs.readFileSync(path.join(hordeDir, "BOARD.md"), "utf8"), new RegExp(`SOLVED proposal by member-1 withdrawn: it cites superseded F${f2.id} \\(now F${f3.id}\\)`));
 
-  // An amend to a cited finding is handled like a supersession: refused to validate, then withdrawn.
+  // An amend to a cited finding re-pins the proposal to the current revision and keeps it pending,
+  // rather than withdrawing it; a supersession (above) still withdraws (#151 item 4).
   await act(runId, "member-1", { action: "solved", text: `There are fourteen chapters (F${f3.id})` });
   assert.equal(signals.readSolved(runDir).cites[`F${f3.id}`], findings.findingRevision(f3), "the proposal pins the cited revision");
   solved.checkSolved(run, ctxStub);
+  const beforeRepin = run.solved.revision;
   await findings.amendFinding(hordeDir, runId, "member-3", { id: f3.id, text: "The index lists fourteen chapters\nthird count, appendix excluded", note: "scope" });
-  await assert.rejects(act(runId, "member-2", { action: "confirm-solved", text: "agreed" }), new RegExp(`the pending answer cites amended F${f3.id}; it cannot be validated`));
+  await assert.rejects(act(runId, "member-2", { action: "confirm-solved", text: "agreed" }), new RegExp(`the pending answer cites amended F${f3.id}; wait for it to be re-pinned`));
   solved.checkSolved(run, ctxStub);
-  assert.equal(run.solved, undefined, "the proposal citing the amended finding was withdrawn");
-  assert.match(fs.readFileSync(path.join(hordeDir, "BOARD.md"), "utf8"), new RegExp(`withdrawn: it cites amended F${f3.id}`));
+  assert.equal(run.solved?.member, "member-1", "the proposal citing the amended finding was re-pinned, not withdrawn");
+  assert.notEqual(run.solved.revision, beforeRepin, "the re-pin bumps the revision");
+  assert.match(fs.readFileSync(path.join(hordeDir, "BOARD.md"), "utf8"), /re-pinned to the current revisions/);
 
   // A contest naming open ideas reopens the proposal once they close.
   assert.deepEqual(signals.contestBlockers("missing #12, #14 and (#3); see #12 again"), [12, 14, 3]);

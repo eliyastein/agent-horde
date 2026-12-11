@@ -746,6 +746,31 @@ export function answerStaleFor(
   return answerObjection([...stale, ...alsoStale], []);
 }
 
+/**
+ * The cited-evidence changes behind a standing proposal, split by consequence. A `superseded`
+ * finding is a real invalidation: the cited result was replaced, so the proposal must be withdrawn
+ * and re-proposed. A `moved` entry (a cited finding amended, or a cited artifact republished) still
+ * names live evidence; the proposal can be re-pinned to the new revision and kept pending for
+ * re-validation rather than discarded (#151 item 4). Each list holds the `answerObjection` clauses.
+ */
+export function answerStaleChanges(
+  hordeDir: string,
+  runId: string,
+  answer: { text: string; cites?: Record<string, string> | undefined },
+): { superseded: string[]; moved: string[] } {
+  const findings = listFindingsForRun(hordeDir, runId);
+  const stale = staleAnswerCitations(findings, answer.text, answer.cites, collaborationState(hordeDir, runId).artifacts);
+  return {
+    superseded: stale.filter((entry) => entry.startsWith("superseded")),
+    moved: stale.filter((entry) => !entry.startsWith("superseded")),
+  };
+}
+
+/** The citations an answer's text names, pinned to the current revisions: the re-pin target. */
+export function repinnedCitations(hordeDir: string, runId: string, text: string): Record<string, string> {
+  return answerCitations(listFindingsForRun(hordeDir, runId), text, collaborationState(hordeDir, runId).artifacts);
+}
+
 /** Live findings filed after the answer was first proposed that its text does not name. */
 export function answerOmittedFor(
   hordeDir: string,
