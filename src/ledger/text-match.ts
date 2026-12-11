@@ -142,13 +142,24 @@ function conflictingIdentifiers(a: Set<string>, b: Set<string>): boolean {
   return true;
 }
 
-export function bestTextMatch(existing: string[], target: string): TextMatch | undefined {
+const rankMatch = (match: TextMatch): number =>
+  match.identifier ? 2 : Math.max(match.jaccard, match.overlap);
+
+/**
+ * Strongest match of `target` against each of `existing`, skipping any candidate whose hard
+ * identifiers conflict with the target's (see `conflictingIdentifiers`). Write-time dedup and the
+ * claim-time collision check both score candidates here, so the conflicting-identifier
+ * distinguisher applies to both and cannot drift between two copies. Also reports the target's
+ * token count, which the dedup gate needs to treat a short target more strictly.
+ */
+function strongestMatch(
+  existing: string[],
+  target: string,
+): { match: TextMatch | undefined; targetTokenCount: number } {
   const targetTokens = dedupTokens(target);
   const targetKeys = dedupIdentifiers(target);
-  if (targetTokens.size === 0 && targetKeys.size === 0) return undefined;
+  if (targetTokens.size === 0 && targetKeys.size === 0) return { match: undefined, targetTokenCount: 0 };
   let best: TextMatch | undefined;
-  const rank = (match: TextMatch): number =>
-    match.identifier ? 2 : Math.max(match.jaccard, match.overlap);
   existing.forEach((text, index) => {
     const keys = dedupIdentifiers(text);
     if (conflictingIdentifiers(targetKeys, keys)) return;
@@ -160,11 +171,16 @@ export function bestTextMatch(existing: string[], target: string): TextMatch | u
     const min = Math.min(targetTokens.size, other.size);
     const overlap = min === 0 ? 0 : shared / min;
     const candidate: TextMatch = { index, identifier, jaccard, overlap, shared };
-    if (!best || rank(candidate) > rank(best)) best = candidate;
+    if (!best || rankMatch(candidate) > rankMatch(best)) best = candidate;
   });
+  return { match: best, targetTokenCount: targetTokens.size };
+}
+
+export function bestTextMatch(existing: string[], target: string): TextMatch | undefined {
+  const { match: best, targetTokenCount } = strongestMatch(existing, target);
   if (!best) return undefined;
   if (best.identifier) return best;
-  if (targetTokens.size < DEDUP_MIN_SHARED) {
+  if (targetTokenCount < DEDUP_MIN_SHARED) {
     return best.jaccard >= DEDUP_THRESHOLD ? best : undefined;
   }
   const meets =
@@ -178,39 +194,13 @@ export function stripLeadingId(text: string): string {
   return text.replace(/^\s*\[?[TF]\s?\d+\]?\s*[:.-]?\s*/i, "").trim();
 }
 
-/** Similarity of two idea/finding texts, for collision checks. */
-interface TextOverlap {
-  index: number;
-  identifier: boolean;
-  jaccard: number;
-  overlap: number;
-  shared: number;
-}
-
-/** Compare `target` against each of `existing`, keeping the strongest match. */
-export function textOverlap(existing: string[], target: string): TextOverlap | undefined {
-  const targetTokens = dedupTokens(target);
-  const targetKeys = dedupIdentifiers(target);
-  if (targetTokens.size === 0 && targetKeys.size === 0) return undefined;
-  let best: TextOverlap | undefined;
-  existing.forEach((text, index) => {
-    const keys = dedupIdentifiers(text);
-    const identifier = [...targetKeys].some((key) => keys.has(key));
-    const other = dedupTokens(text);
-    const shared = [...targetTokens].filter((token) => other.has(token)).length;
-    const union = targetTokens.size + other.size - shared;
-    const jaccard = union === 0 ? 0 : shared / union;
-    const min = Math.min(targetTokens.size, other.size);
-    const overlap = min === 0 ? 0 : shared / min;
-    const candidate: TextOverlap = { index, identifier, jaccard, overlap, shared };
-    const rank = (m: TextOverlap): number => (m.identifier ? 2 : Math.max(m.jaccard, m.overlap));
-    if (!best || rank(candidate) > rank(best)) best = candidate;
-  });
-  return best;
+/** Compare `target` against each of `existing`, keeping the strongest match, for collision checks. */
+export function textOverlap(existing: string[], target: string): TextMatch | undefined {
+  return strongestMatch(existing, target).match;
 }
 
 /** True when two texts are close enough to be the same work, not just the same topic. */
-export function hardOverlap(match: TextOverlap): boolean {
+export function hardOverlap(match: TextMatch): boolean {
   return (
     match.identifier ||
     (match.shared >= DEDUP_MIN_SHARED &&
