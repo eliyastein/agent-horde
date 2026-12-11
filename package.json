@@ -50,7 +50,7 @@
     "typebox": "*"
   },
   "devDependencies": {
-    "@earendil-works/pi-coding-agent": "1.5.2",
+    "@earendil-works/pi-coding-agent": "1.9.1",
     "@types/node": "26.6.5",
     "oxlint": "1.88.0",
     "typescript": "7.0.2"
