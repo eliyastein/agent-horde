@@ -4,6 +4,16 @@ Notable changes to agent-horde. The format follows Keep a Changelog; versions fo
 
 ## [Unreleased]
 
+## [0.8.1] - 2026-12-11
+
+### Security
+
+- Pinned the transitive `cross-spawn` (7.1.2) and `minimatch` (11.0.12) dependencies through npm
+  `overrides`, clearing the Dependabot advisories (a cross-spawn command injection and two minimatch
+  issues) that `@earendil-works/pi-coding-agent` pulled in. The pinned versions are the latest patched
+  same-major releases, so `npm audit` reports no vulnerabilities. Overriding rather than bumping
+  `pi-coding-agent`, whose current release still ships a flagged `minimatch`.
+
 ### Fixed
 
 - A validated answer in a run started without `--until-stop` now winds the run down even when open

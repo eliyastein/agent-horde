@@ -1,6 +1,6 @@
 {
   "name": "agent-horde",
-  "version": "0.8.0",
+  "version": "0.8.1",
   "description": "Run a horde of pi agents on one task: shared ledgers, peer review, an auditable event log, and a live dashboard",
   "license": "MIT",
   "type": "module",
@@ -54,6 +54,10 @@
     "@types/node": "26.6.5",
     "oxlint": "1.88.0",
     "typescript": "7.0.2"
+  },
+  "overrides": {
+    "cross-spawn": "7.1.2",
+    "minimatch": "11.0.12"
   },
   "publishConfig": {
     "access": "public"
