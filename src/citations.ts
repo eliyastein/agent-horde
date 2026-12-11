@@ -290,6 +290,15 @@ const NEGATIVE_EXECUTION_CLAIM = [
 /** An explicit label that a step was deliberately not attempted, not asserted as a defect. */
 const NOT_ATTEMPTED_LABEL = /\bnot attempted\b|\bno attempt (?:was )?made\b|\bdid ?n(?:ot|'t) attempt\b/i;
 
+/**
+ * An environment block: the step could not run because a prerequisite was absent (a missing
+ * binary, dependency or runtime, or a `command not found`). That is an infrastructure note, not an
+ * un-executed-from-absence defect, so it clears the negative-execution claim like a deliberate
+ * "not attempted" label does (#127).
+ */
+const ENV_BLOCKED_LABEL =
+  /\bcommand not found\b|\benv[- ]blocked\b|\bnot installed\b|\b(?:dependenc(?:y|ies)|prerequisites?|binar(?:y|ies)|runtime|toolchain)\b[^.!?\n]{0,40}\b(?:absent|missing|unavailable|not installed)\b|\b(?:absent|missing|unavailable)\b[^.!?\n]{0,40}\b(?:dependenc(?:y|ies)|prerequisites?|binar(?:y|ies)|runtime|toolchain|command)\b/i;
+
 /** A recorded attempt: an exit or return status names a real invocation the claim can stand on. */
 const ATTEMPT_RECORD = /\bexit(?:ed)?(?:\s+(?:with\s+)?(?:status|code))?\s+\d+\b|\bexit\s+(?:status|code)\b|\breturn(?:ed)?\s+(?:code\s+)?\d+\b/i;
 
@@ -303,7 +312,7 @@ function executionClaimWarnings(label: string, text: string): string[] {
   const claims = (paragraph: string) => NEGATIVE_EXECUTION_CLAIM.some((pattern) => pattern.test(paragraph));
   const unsupported = text
     .split(/\n\s*\n/)
-    .some((paragraph) => claims(paragraph) && !NOT_ATTEMPTED_LABEL.test(paragraph) && !ATTEMPT_RECORD.test(paragraph));
+    .some((paragraph) => claims(paragraph) && !NOT_ATTEMPTED_LABEL.test(paragraph) && !ENV_BLOCKED_LABEL.test(paragraph) && !ATTEMPT_RECORD.test(paragraph));
   return unsupported
     ? [`${label} asserts a step was not executed with no recorded attempt (a command and its exit status) and no "not attempted" label; absence of a record is not proof of non-execution`]
     : [];
@@ -339,13 +348,18 @@ function citationUnits(text: string): string[] {
  * the finding or the artifact is not support for the claim it sits next to. A V# with no review
  * record is left alone: "V8" in prose is an engine, not a citation.
  */
-function reviewCitationWarnings(
-  label: string,
+/** A citation that is objectively wrong, with the token to strike and the label-less reason. */
+export interface CitationIssue {
+  token: string;
+  message: string;
+}
+
+function reviewCitationIssues(
   text: string,
   findings: FindingEntry[],
   { reviews, artifacts }: Pick<CollaborationState, "reviews" | "artifacts">,
-): string[] {
-  const warnings: string[] = [];
+): CitationIssue[] {
+  const issues: CitationIssue[] = [];
   for (const paragraph of citationUnits(text)) {
     const citedFindings = [...new Set([...paragraph.matchAll(/\bF(\d+)\b/g)].map((match) => `F${match[1]}`))];
     const targets = new Set([...citedFindings, ...[...paragraph.matchAll(/\bA(\d+)\b/g)].map((match) => `A${match[1]}`)]);
@@ -357,17 +371,26 @@ function reviewCitationWarnings(
       const review = reviews.find((entry) => entry.id === id);
       if (!review) continue;
       if (!targets.has(review.target)) {
-        warnings.push(`${label} cites ${id} next to ${cited.join(", ")}, but ${id} reviews ${review.target}`);
+        issues.push({ token: id, message: `cites ${id} next to ${cited.join(", ")}, but ${id} reviews ${review.target}` });
         continue;
       }
       const finding = findings.find((entry) => `F${entry.id}` === review.target);
       const artifact = artifacts.find((entry) => entry.id === review.target);
       if ((finding && review.revision !== findingRevision(finding)) || (artifact && review.revision !== artifact.hash)) {
-        warnings.push(`${label} cites ${id} for ${review.target}, but it reviewed an earlier revision; the current revision has no such review`);
+        issues.push({ token: id, message: `cites ${id} for ${review.target}, but it reviewed an earlier revision; the current revision has no such review` });
       }
     }
   }
-  return warnings;
+  return issues;
+}
+
+function reviewCitationWarnings(
+  label: string,
+  text: string,
+  findings: FindingEntry[],
+  state: Pick<CollaborationState, "reviews" | "artifacts">,
+): string[] {
+  return reviewCitationIssues(text, findings, state).map((issue) => `${label} ${issue.message}`);
 }
 
 export function generatedArtifactWarnings(
@@ -413,6 +436,64 @@ export function generatedArtifactWarnings(
   warnings.push(...executionClaimWarnings(label, text));
   warnings.push(...reviewCitationWarnings(label, text, findings, state));
   return [...new Set(warnings)];
+}
+
+const REGEX_META = /[.*+?^${}()|[\]\\]/g;
+function escapeRegExp(value: string): string {
+  return value.replace(REGEX_META, "\\$&");
+}
+
+/**
+ * Citations in a generated artifact that are objectively wrong, not merely weak: a missing
+ * resource, a path that does not exist, or a V# whose review is of a different target or an
+ * earlier revision. These are struck from the deliverable rather than carried as an advisory.
+ */
+export function blockingCitations(
+  run: HordeRun,
+  text: string,
+  resources: ResourceEntry[],
+  findings: FindingEntry[] = [],
+): CitationIssue[] {
+  const issues: CitationIssue[] = [];
+  const known = new Set(resources.map((resource) => resource.id));
+  for (const id of resourceCitations(text)) {
+    if (!known.has(id)) issues.push({ token: `R${id}`, message: `cites missing resource R${id}` });
+  }
+  for (const ref of citedDataFiles(text)) {
+    if (citedFileMissing(run, ref, run.runDir)) issues.push({ token: ref, message: `cites a path that does not exist: ${ref}` });
+  }
+  const report = run.hordeDir && run.id ? loadCollaborationReport(run.hordeDir, run.id) : undefined;
+  const state = report?.state ?? { reviews: [], messages: [], artifacts: [] as ArtifactRecord[] };
+  issues.push(...reviewCitationIssues(text, findings, state));
+  return [...new Map(issues.map((issue) => [`${issue.token}|${issue.message}`, issue])).values()];
+}
+
+/**
+ * Remove each offending citation token from generated prose, replacing it with a neutral marker
+ * that carries no id or path, so recomputing the warnings over the result does not re-flag it.
+ */
+export function stripCitations(text: string, tokens: string[]): { text: string; removed: string[] } {
+  let out = text;
+  const removed: string[] = [];
+  for (const token of new Set(tokens)) {
+    const pattern = /^[VR]\d+$/.test(token) ? new RegExp(`\\b${token}\\b`, "g") : new RegExp(escapeRegExp(token), "g");
+    const replaced = out.replace(pattern, "[citation removed]");
+    if (replaced !== out) {
+      removed.push(token);
+      out = replaced;
+    }
+  }
+  return { text: out, removed };
+}
+
+/**
+ * The blocking citations whose token is safe to excise from prose: an unambiguous id (V#, R#). A
+ * path is excluded because a cited filename is as often a topical reference to an external file
+ * (`ads.txt`, `sellers.json`) as a claim that a local artifact exists; striking it corrupts the
+ * sentence, so a bad path is surfaced as an advisory rather than removed.
+ */
+export function strippableCitations(issues: CitationIssue[]): CitationIssue[] {
+  return issues.filter((issue) => /^[VR]\d+$/.test(issue.token));
 }
 
 /**

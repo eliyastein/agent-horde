@@ -4,6 +4,27 @@ Notable changes to agent-horde. The format follows Keep a Changelog; versions fo
 
 ## [Unreleased]
 
+### Fixed
+
+- A validated answer in a run started without `--until-stop` now winds the run down even when open
+  collaboration debt (a challenge or message) remains, instead of holding wind-down open until every
+  member dies on budget and the run reports `completed-incomplete`. Once an answer is peer-confirmed,
+  the collaboration-debt gate releases when no other member is still running to resolve the debt, or
+  after a grace window (`PI_HORDE_SOLVED_COLLAB_GRACE_MS`, default 120s) since validation; the
+  unresolved debt is carried into acceptance as a limit and the outcome is `solved-incomplete` rather
+  than `completed-incomplete` (#138).
+- A finding's review coverage and its open-request debt are now separate fields. A finding fully
+  reviewed at its current revision stays `full` (supported) even while a blocking challenge against
+  it is still open, instead of being reported `disputed` because the challenger exited without
+  resolving it. Only a refuting review marks a finding `disputed`; an abandoned challenge is still
+  disclosed in acceptance as its own open-request-debt issue and no longer downgrades coverage or
+  requeues the finding for re-review (#141).
+- The repair scheduler now sizes the critical-path answer re-validation by its obligation (one read
+  of the named target plus one review/reattest per demand unit) instead of a flat single floor, and
+  reserves that obligation size from attempts ahead of it rather than one floor. A re-validation that
+  must read an artifact and write its reattest is no longer handed a residual share that dies before
+  it can clear acceptance; administrative attempts still take their plain share (#120).
+
 ## [0.8.0] - 2026-12-02
 
 ### Added

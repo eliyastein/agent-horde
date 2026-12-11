@@ -5,7 +5,7 @@ import type { ArtifactRecord, PeerMessage, ReviewRecord } from "./collaboration.
 import { formatClock } from "../format.js";
 import { RUN_HEADING } from "./board.js";
 import { registerConcern } from "./concerns.js";
-import { appendEntry, hordePaths, neutralizeHeadings, requireText, writeFileAtomic } from "./files.js";
+import { appendEntry, hordePaths, neutralizeHeadings, requireConclusion, requireText, writeFileAtomic } from "./files.js";
 import { withHordeLock } from "./lock.js";
 import { bestTextMatch, factAnchors, stripLeadingId } from "./text-match.js";
 
@@ -454,7 +454,7 @@ export async function addFinding(
   meta: FindingMeta = {},
 ): Promise<AddFindingResult> {
   meta = { ...meta, support: normalizeSupport(meta.support) };
-  const raw = stripLeadingId(requireText(text, "finding"));
+  const raw = stripLeadingId(requireConclusion(text, "finding"));
   const body = raw;
   const draft: FindingDraft = { runId, author, body, meta };
   return withHordeLock(hordeDir, author, () => {
@@ -783,8 +783,11 @@ export function findingRevision(entry: FindingEntry): string {
 }
 
 interface FindingReviewState {
+  /** Review coverage of the current revision, independent of open-request debt. */
   status: "superseded" | "unreviewed" | "limited" | "full" | "disputed" | "legacy";
   reviews: ReviewRecord[];
+  /** Open blocking requests against the finding: open-request debt, separate from review coverage. An abandoned challenge does not downgrade a covered finding. */
+  openRequests: number;
 }
 
 /** One review classification for reports, acceptance and pending queues. Never infer scope from prose. */
@@ -792,13 +795,14 @@ export function findingReviewState(entry: FindingEntry, reviews: ReviewRecord[] 
   const target = `F${entry.id}`;
   const current = reviews.filter((r) => r.target === target && r.revision === findingRevision(entry) && r.actor !== entry.author);
   const latest = [...new Map(current.map((r) => [r.actor, r])).values()];
+  const openRequests = messages.filter((m) => m.target === target && m.blocking && m.state !== "resolved").length;
   let status: FindingReviewState["status"];
   if (entry.supersededBy !== undefined) status = "superseded";
-  else if (messages.some((m) => m.target === target && m.blocking && m.state !== "resolved") || latest.some((r) => r.verdict === "refutes")) status = "disputed";
+  else if (latest.some((r) => r.verdict === "refutes")) status = "disputed";
   else if (latest.some((r) => r.verdict === "supports" && !r.unchecked.trim())) status = "full";
   else if (current.length) status = "limited";
   else status = entry.verifiedBy && !reviews.some((r) => r.target === target) ? "legacy" : "unreviewed";
-  return { status, reviews: current };
+  return { status, reviews: current, openRequests };
 }
 
 /** A disclosed limitation is not a request to repeat the same member's check. */

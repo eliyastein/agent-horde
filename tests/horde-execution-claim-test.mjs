@@ -40,6 +40,17 @@ assert.deepEqual(flagged("We executed `npm test`; it exited 2, so the suite did 
 assert.deepEqual(flagged("The load test was not executed; not attempted in this run for lack of a staging host."), [],
   "a 'not attempted' label in the paragraph clears the claim");
 
+// ---- #127: an environment block (missing prerequisite) is an infra note, not an unrun defect ----
+assert.deepEqual(flagged("The type check was not executed: `tsc` command not found in this environment."), [],
+  "'command not found' clears the non-execution claim");
+assert.deepEqual(flagged("The migration was never run because its database dependency was absent."), [],
+  "an absent dependency clears the claim");
+assert.deepEqual(flagged("The lint gate did not run; the ruff binary is not installed on the runner."), [],
+  "'not installed' clears the claim");
+// but a bare non-execution with no environment cause still flags
+assert.equal(flagged("The type check was never executed, so types are unverified.").length, 1,
+  "a non-execution claim with no environment cause is still flagged");
+
 // ---- ordinary prose and positive execution statements are left alone ---------------------------
 assert.deepEqual(flagged("The build was executed and passed on the first attempt."), [],
   "a positive execution statement is not a negative claim");

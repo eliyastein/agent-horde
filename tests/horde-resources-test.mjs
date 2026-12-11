@@ -89,6 +89,28 @@ await assert.rejects(
   "the same slice worded differently is refused at claim time",
 );
 
+// ---- claim overlap: a conflicting hard identifier is NOT the same work -----
+// #150 follow-up: the creation-side guard lets per-family siblings coexist, so the claim-time
+// collision check must apply the same distinguisher. Two extractors sharing a template but citing
+// different sample paths are distinct work; claiming both must not trip the "same work as" refusal.
+const cwd3 = path.join(cwd, "third");
+fs.mkdirSync(cwd3);
+const hordeDir3 = ledger.initHordeDir(cwd3);
+const fam1 = await ledger.addIdea(hordeDir3, "member-3", "extractor reproducing samples/dusk/a.json");
+const fam2 = await ledger.addIdea(hordeDir3, "member-4", "extractor reproducing samples/ashfall/a.json");
+assert.ok(!fam1.duplicateOf && !fam2.duplicateOf, "per-family siblings are created, not deduped at write time");
+assert.notEqual(fam1.idea.id, fam2.idea.id, "per-family siblings got distinct ids");
+await ledger.claimIdea(hordeDir3, "member-3", fam1.idea.id);
+await assert.doesNotReject(
+  ledger.claimIdea(hordeDir3, "member-4", fam2.idea.id),
+  "a sibling with a conflicting path identifier is not the same work at claim time",
+);
+assert.equal(
+  ledger.listIdeas(hordeDir3).find((i) => i.id === fam2.idea.id).owner,
+  "member-4",
+  "the sibling claim stuck instead of being ruled out as a duplicate",
+);
+
 // ---- claim overlap: identical text (bypassing addIdea by editing the file) --
 fs.writeFileSync(
   path.join(hordeDir, "IDEAS.md"),

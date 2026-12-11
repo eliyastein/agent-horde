@@ -19,6 +19,15 @@ import { refreshRun, safeNotify } from "./ui.js";
 /** How long a SOLVED proposal waits for a second member to validate it before it commits. */
 const SOLVED_CONFIRM_MS = Number(process.env.PI_HORDE_SOLVED_CONFIRM_MS) || 120_000;
 
+/**
+ * How long a validated, non-`--until-stop` answer waits for open collaboration debt (challenges,
+ * messages) to clear before it winds the run down anyway, carrying the unresolved debt into
+ * acceptance as limits. Without this bound an abandoned challenge - one whose requester has
+ * exhausted its budget - holds wind-down open until every member is dead, turning a solved run
+ * into a `completed-incomplete` one that burned its roster (#138).
+ */
+const SOLVED_COLLAB_GRACE_MS = Number(process.env.PI_HORDE_SOLVED_COLLAB_GRACE_MS) || SOLVED_CONFIRM_MS;
+
 const SOLVED_POLL_MS = 3_000;
 
 /** Ideas this run still owes before a solve may wind it down. */
@@ -95,6 +104,8 @@ function clearProposal(run: HordeRun, blockers: number[] = []): void {
   run.solvedCommitted = false;
   run.solvedCoverageNotice = undefined;
   run.solvedVerificationNotice = undefined;
+  run.solvedValidatedAt = undefined;
+  run.solvedCollabNotice = undefined;
   run.solvedOmittedNoted = undefined;
 }
 
@@ -272,6 +283,42 @@ function verificationPending(run: HordeRun, othersRunning: boolean): boolean {
 }
 
 /**
+ * Collaboration debt - open challenges or messages - holds wind-down while a live member could
+ * still clear it. For a validated, non-`--until-stop` answer the hold is bounded: it releases once
+ * the debt is stuck, meaning no other member is running to resolve it or a grace window since
+ * validation has elapsed. The unresolved debt is then carried into acceptance as a limit rather
+ * than holding the run open until the roster dies on budget (#138). An unvalidated proposal, or an
+ * `--until-stop` run (which always has `othersRunning` and banks instead of committing), keeps the
+ * unbounded hold it had before.
+ */
+function collaborationPending(run: HordeRun, validator: string | undefined, othersRunning: boolean): boolean {
+  const collaboration = loadCollaborationReport(run.hordeDir, run.id);
+  const open = collaboration.issues.length + openMessages(collaboration.state).length;
+  if (open === 0) return false;
+  if (!validator || run.untilStop) return true;
+  const since = run.solvedValidatedAt ?? Date.now();
+  const graceElapsed = Date.now() - since >= SOLVED_COLLAB_GRACE_MS;
+  if (othersRunning && !graceElapsed) {
+    if (!run.solvedCollabNotice) {
+      run.solvedCollabNotice = true;
+      safeNotify(
+        run,
+        `horde ${run.id}: solved validated, waiting on ${open} open collaboration request(s)`,
+        "info",
+      );
+      void postBoard(
+        run.hordeDir,
+        "parent",
+        `SOLVED validated by ${validator}, but ${open} collaboration request(s) are still open. ` +
+          "Resolve or withdraw them; the run winds down shortly regardless and records any that remain as limits.",
+      );
+    }
+    return true;
+  }
+  return false;
+}
+
+/**
  * `--until-stop`: bank the answer as the run's current one and reopen the proposal slot, so a
  * materially better answer can be proposed later. Nobody is stopped; the supervisor gives every
  * member that finishes a fresh session.
@@ -359,10 +406,9 @@ export function checkSolved(run: HordeRun, ctx: ExtensionCommandContext): void {
     state.confirm && state.confirm.member !== solved.member ? state.confirm.member : undefined;
   // Peer confirmation is evidence even when coverage or acceptance still blocks completion.
   if (validator) run.solvedValidatedBy = validator;
+  if (validator && run.solvedValidatedAt === undefined) run.solvedValidatedAt = Date.now();
   if (run.stopped) return;
   if (coveragePending(run, validator)) return;
-  const collaboration = loadCollaborationReport(run.hordeDir, run.id);
-  if (collaboration.issues.length || openMessages(collaboration.state).length) return;
   // Members of an `--until-stop` run are always coming back, so a lull between sessions is not
   // the absence of a validator; the proposal waits for one or for the timeout.
   const othersRunning = run.untilStop === true || run.members.some(
@@ -370,6 +416,7 @@ export function checkSolved(run: HordeRun, ctx: ExtensionCommandContext): void {
       (member.status === "running" || member.status === "starting") &&
       member.name !== solved.member,
   );
+  if (collaborationPending(run, validator, othersRunning)) return;
   if (verificationPending(run, othersRunning)) return;
   const waited = Date.now() - Date.parse(solved.at);
   const timedOut = Number.isFinite(waited) && waited >= SOLVED_CONFIRM_MS;

@@ -184,13 +184,28 @@ async function closeConfirmedBookkeeping(phase: RepairPhase): Promise<number> {
 }
 
 /**
- * Floors to hold back from the attempt about to run: one while an answer re-validation is still
- * queued behind a lower-priority attempt, none when the re-validation is itself next or none is
- * queued. `next` is the queue about to be funded; `pending` is every queue still waiting.
+ * Floors to hold back from the attempt about to run so a lower-priority repair cannot leave the
+ * critical path's last reattestation unfunded: the obligation size of a still-queued answer
+ * re-validation (one read plus one review/reattest per demand unit), none when the re-validation is
+ * itself next or none is queued. `next` is the queue about to be funded; `pending` is every queue
+ * still waiting.
  */
 export function reserveRevalidationFloors(next: PeerMessage[], pending: PeerMessage[][]): number {
   if (isRevalidation(next)) return 0;
-  return pending.some((queue) => isRevalidation(queue)) ? 1 : 0;
+  const reval = pending.find((queue) => isRevalidation(queue));
+  return reval ? repairDemand(reval) : 0;
+}
+
+/**
+ * The token (or time) target for the attempt about to run. The critical-path answer re-validation is
+ * sized by its obligation - one read of the named target plus one review/reattest per demand unit -
+ * capped by what remains, instead of a residual share a lower-priority queue could dilute below the
+ * work. Every other attempt keeps its plain share. The caller still admits the attempt at a single
+ * floor, so a raised target never skips the critical path when one floor is affordable.
+ */
+export function repairTarget(queue: PeerMessage[], share: number, remaining: number, floor: number, units: number): number {
+  if (!isRevalidation(queue)) return share;
+  return Math.max(share, Math.min(remaining, floor * units));
 }
 
 /** The reservation a share is cut from: every pending unit plus up to two correction/recheck turns. */
@@ -469,7 +484,8 @@ async function runRepairRounds(launch: RunLaunch, begin: (budget: RepairBudget) 
       const reserveMs = reserveForReval * phase.floors.ms;
       const remaining = budget.tokens - (run.repairTokens ?? 0) - reserveTokens;
       const laterRounds = rounds - round - 1;
-      const tokens = repairAllowance(repairShare(remaining, pendingUnits, laterRounds, units), remaining, phase.floors.tokens);
+      const tokenShare = repairTarget(next.queue, repairShare(remaining, pendingUnits, laterRounds, units), remaining, phase.floors.tokens, units);
+      const tokens = repairAllowance(tokenShare, remaining, phase.floors.tokens);
       if (tokens === undefined) {
         // When the shortfall is only the reserved floor, skip this lower-priority member and move
         // on; the reserved budget waits for the re-validation. Otherwise the budget is spent.
@@ -484,7 +500,8 @@ async function runRepairRounds(launch: RunLaunch, begin: (budget: RepairBudget) 
       }
       const remainingMs = Math.max(0, deadline - Date.now() - reserveMs);
       const fundable = Math.floor(remaining / Math.max(1, phase.floors.tokens));
-      const ms = repairAllowance(repairTimeShare(remainingMs, pendingUnits, laterRounds, fundable, units), remainingMs, phase.floors.ms);
+      const msShare = repairTarget(next.queue, repairTimeShare(remainingMs, pendingUnits, laterRounds, fundable, units), remainingMs, phase.floors.ms, units);
+      const ms = repairAllowance(msShare, remainingMs, phase.floors.ms);
       if (ms === undefined || ms < 1) {
         if (reserveForReval) {
           await recordSkipped(phase, [next.member], "revalidation-reserved", { remainingMs, floorMs: phase.floors.ms });

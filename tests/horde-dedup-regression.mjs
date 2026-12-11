@@ -31,4 +31,28 @@ assert.equal(deduped, 2, "the two later paraphrases must be reported as duplicat
 const ids = results.map((r) => r.idea.id);
 assert.equal(new Set(ids.slice(0, 3)).size, 1, `parallel paraphrases got distinct ids: ${ids}`);
 assert.notEqual(ids[3], ids[0], "the distinct idea must get its own id");
+
+// #150 item 10: a 12-way parallel task whose ideas share a template but differ by a file-path
+// identifier must NOT collapse to one idea. The template words ("extractor reproducing samples
+// json") overlap heavily; only the per-family path distinguishes them, and that differing hard
+// identifier must win over the token overlap.
+{
+  const famCwd = fs.mkdtempSync(path.join(os.tmpdir(), "horde-dedup-fam-"));
+  const famDir = ledger.initHordeDir(famCwd);
+  const families = ["brine", "cinder", "dusk", "ashfall", "jackal"];
+  const famResults = await Promise.all(
+    families.map((fam) =>
+      ledger.addIdea(famDir, "member-1", `extractor reproducing samples/${fam}/a.json`),
+    ),
+  );
+  const famIdeas = ledger.listIdeas(famDir);
+  assert.equal(
+    famIdeas.length,
+    families.length,
+    `templated per-family ideas collapsed: ${JSON.stringify(famIdeas.map((i) => i.text))}`,
+  );
+  assert.equal(famResults.filter((r) => r.duplicateOf).length, 0, "no templated family idea is a duplicate");
+  fs.rmSync(famCwd, { recursive: true, force: true });
+}
+
 console.log("PASS: horde-dedup-regression");
