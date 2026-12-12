@@ -1,6 +1,6 @@
 import * as fs from "node:fs";
 import { createHash } from "node:crypto";
-import { collaborationState } from "./collaboration.js";
+import { collaborationState, hasUncheckedScope } from "./collaboration.js";
 import type { ArtifactRecord, PeerMessage, ReviewRecord } from "./collaboration.js";
 import { formatClock } from "../format.js";
 import { RUN_HEADING } from "./board.js";
@@ -799,7 +799,7 @@ export function findingReviewState(entry: FindingEntry, reviews: ReviewRecord[] 
   let status: FindingReviewState["status"];
   if (entry.supersededBy !== undefined) status = "superseded";
   else if (latest.some((r) => r.verdict === "refutes")) status = "disputed";
-  else if (latest.some((r) => r.verdict === "supports" && !r.unchecked.trim())) status = "full";
+  else if (latest.some((r) => r.verdict === "supports" && !hasUncheckedScope(r.unchecked))) status = "full";
   else if (current.length) status = "limited";
   else status = entry.verifiedBy && !reviews.some((r) => r.target === target) ? "legacy" : "unreviewed";
   return { status, reviews: current, openRequests };
@@ -837,7 +837,7 @@ export function findingSummaries(hordeDir: string, runId: string): string {
       const corr = entry.corroborators.length > 0 ? ` +${entry.corroborators.join(",")}` : "";
       const check = findingReviewState(entry, state.reviews, state.messages);
       const verified = check.status === "legacy" ? ` verified by ${entry.verifiedBy} (legacy label)` : "";
-      const scoped = ` review=${check.status}` + (check.reviews.length ? ` scoped reviews: ${check.reviews.map((r) => `${r.id} ${r.actor} ${r.verdict}/${r.support}${r.unchecked ? " (limited)" : ""}`).join(", ")}; inspect collaboration for remaining gaps` : "");
+      const scoped = ` review=${check.status}` + (check.reviews.length ? ` scoped reviews: ${check.reviews.map((r) => `${r.id} ${r.actor} ${r.verdict}/${r.support}${hasUncheckedScope(r.unchecked) ? " (limited)" : ""}`).join(", ")}; inspect collaboration for remaining gaps` : "");
       return (
         `F${entry.id}${meta} ${entry.title}${idea}${concern}${delta}${supersedes}` +
         `${supersededBy}${corr}${verified}${scoped}`
