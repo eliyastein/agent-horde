@@ -3,7 +3,7 @@ import * as path from "node:path";
 import { dataNonce, frameData } from "../envelope.js";
 import { listFindingsForRun } from "../ledger/findings.js";
 import { requireParam, requireText } from "../ledger/files.js";
-import { collaborationState, openMessages, projectCollaboration } from "../ledger/collaboration.js";
+import { collaborationState, hasUncheckedScope, openMessages, projectCollaboration } from "../ledger/collaboration.js";
 import type { ArtifactRecord, CollaborationState, PeerMessage } from "../ledger/collaboration.js";
 import { readEvents, transactEvent } from "../ledger/events.js";
 import type { EventContext, EventDraft } from "../ledger/events.js";
@@ -176,7 +176,7 @@ function requireOwnReview(c: CollaborationCommand, target: string, revision: str
       ? `horde: no response yet; to withdraw your own challenge, record a supporting review of ${target}@${revision.slice(0, 12)} and cite evidence on it`
       : "horde: resolve requires your supporting review of the current revision; finding limitations remain acceptance debt");
   }
-  if (!withdrawal && target.startsWith("A") && review.unchecked) throw new Error("horde: resolve requires your supporting review of the current revision; finding limitations remain acceptance debt");
+  if (!withdrawal && target.startsWith("A") && hasUncheckedScope(review.unchecked)) throw new Error("horde: resolve requires your supporting review of the current revision; finding limitations remain acceptance debt");
 }
 
 /**
@@ -192,7 +192,7 @@ function requireRecipientReview(c: CollaborationCommand, m: PeerMessage, target:
     const missing = review ? `${review.id} is ${review.verdict}, not supports` : `no supporting review of ${short} by ${m.to} yet`;
     throw new Error(`${prefix}: ${missing}; ask ${m.to} to review the current revision`);
   }
-  if (!withdrawal && target.startsWith("A") && review.unchecked) {
+  if (!withdrawal && target.startsWith("A") && hasUncheckedScope(review.unchecked)) {
     throw new Error(`${prefix}: ${review.id} left unchecked: ${review.unchecked}; ask ${m.to} for a full review of ${short}`);
   }
 }
