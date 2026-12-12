@@ -209,6 +209,13 @@ function collaborationMarkdown(report: CollaborationReport, findingRevisions: Ma
   ].join("\n");
 }
 
+/** The run's verifier from TASK.md, so freeze can hold the verifier's own findings to a peer check. */
+function runVerifier(hordeDir: string, runId: string): string | undefined {
+  const task = path.join(hordeDir, "runs", runId, "TASK.md");
+  if (!fs.existsSync(task)) return undefined;
+  return /^Verifier: (member-\d+)/m.exec(fs.readFileSync(task, "utf8"))?.[1];
+}
+
 /** Freeze all synthesis inputs together after workers/repair sessions have exited. */
 export function freezeAcceptance(hordeDir: string, runId: string, startIdeaId = 0): { status: string; hash: string; issues: string[] } {
   const report = loadCollaborationReport(hordeDir, runId, true);
@@ -216,9 +223,12 @@ export function freezeAcceptance(hordeDir: string, runId: string, startIdeaId = 
   const ideas = listIdeas(hordeDir);
   const issues = [...report.issues];
   for (const idea of ideas.filter((i) => i.id > startIdeaId && [" ", "~"].includes(i.mark))) issues.push(`I${idea.id}: coverage incomplete`);
-  const findingReviews = findings.map((f) => ({ target: `F${f.id}`, ...findingReviewState(f, report.state.reviews, report.state.messages) }));
+  const verifier = runVerifier(hordeDir, runId);
+  const findingReviews = findings.map((f) => ({ target: `F${f.id}`, author: f.author, ...findingReviewState(f, report.state.reviews, report.state.messages) }));
   for (const check of findingReviews) {
-    if (check.status === "unreviewed") issues.push(`${check.target}: no independent review of the current revision`);
+    if (check.status === "unreviewed") issues.push(verifier && check.author === verifier
+      ? `${check.target}: authored by the verifier and has no independent peer review; the verifier's own findings need a peer check before freeze`
+      : `${check.target}: no independent review of the current revision`);
     if (check.status === "limited") issues.push(`${check.target}: independently reviewed with limitations; full claim coverage is not established (see ${check.reviews.map((r) => r.id).join(", ")})`);
     if (check.status === "disputed") issues.push(`${check.target}: current revision has a refuting review`);
   }

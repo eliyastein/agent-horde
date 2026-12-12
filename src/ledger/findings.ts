@@ -812,6 +812,18 @@ export function pendingReviewsForMember(hordeDir: string, runId: string, member:
     !state.reviews.some((r) => r.target === `F${finding.id}` && r.revision === findingRevision(finding) && r.actor === member));
 }
 
+/**
+ * Findings that still await any member's current-revision review: unverified and reviewed by no
+ * non-author member yet. Once other members drain the queue this empties, even if a given member
+ * only reviewed superseded revisions, so the verifier claim-block gate does not fight a stale
+ * queue that other members have already worked through (#142).
+ */
+export function findingsAwaitingReview(hordeDir: string, runId: string): FindingEntry[] {
+  const state = collaborationState(hordeDir, runId);
+  return unverifiedFindings(hordeDir, runId).filter((finding) =>
+    !state.reviews.some((r) => r.target === `F${finding.id}` && r.revision === findingRevision(finding) && r.actor !== finding.author));
+}
+
 /** Current claims without a full independent check, including explicitly disputed ones. */
 export function unverifiedFindings(hordeDir: string, runId: string): FindingEntry[] {
   const state = collaborationState(hordeDir, runId);
