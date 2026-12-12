@@ -8,8 +8,8 @@ import * as path from "node:path";
 import { CLUSTER_THRESHOLD } from "../ledger/clusters.js";
 import { collaborationState, openMessages } from "../ledger/collaboration.js";
 import {
-  addFinding, amendFinding, answerCitations, answerStaleFor, findingReviewState, findingRevision, findingsHighWater,
-  findingSummaries, listFindingsForRun, pendingReviewsForMember, verifyFinding,
+  addFinding, amendFinding, answerCitations, answerStaleFor, findingReviewState, findingRevision, findingsAwaitingReview, findingsHighWater,
+  findingSummaries, listFindingsForRun, verifyFinding,
 } from "../ledger/findings.js";
 import { textOverlap } from "../ledger/text-match.js";
 import { addIdea, claimIdea, dropIdea, finishIdea, listIdeas, ruleOutIdea, ruleOutUnchecked } from "../ledger/ideas.js";
@@ -404,7 +404,7 @@ async function ideaAction({ hordeDir, member, params }: ActionContext): Promise<
  */
 function checkVerifierClaim(ctx: ActionContext): void {
   if (!ctx.runId || !isVerifierRole(ctx.role)) return;
-  const findings = pendingReviewsForMember(ctx.hordeDir, ctx.runId, ctx.member).map((f) => `F${f.id}`);
+  const findings = findingsAwaitingReview(ctx.hordeDir, ctx.runId).filter((f) => f.author !== ctx.member).map((f) => `F${f.id}`);
   const assigned = openMessages(collaborationState(ctx.hordeDir, ctx.runId))
     .filter((m) => m.to === ctx.member && m.kind === "review-request" && /^A\d+$/.test(m.target) && m.state !== "responded")
     .map((m) => m.target);
