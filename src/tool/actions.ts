@@ -8,8 +8,9 @@ import * as path from "node:path";
 import { CLUSTER_THRESHOLD } from "../ledger/clusters.js";
 import { collaborationState, openMessages } from "../ledger/collaboration.js";
 import {
-  addFinding, amendFinding, answerCitations, answerStaleFor, findingReviewState, findingRevision, findingsAwaitingReview, findingsHighWater,
-  findingSummaries, listFindingsForRun, verifyFinding,
+  addFinding, amendFinding, answerArtifactsLackingReview, answerCitations, answerConflictedMembers, answerStaleFor,
+  findingReviewState, findingRevision, findingsAwaitingReview, findingsHighWater, findingSummaries, listFindingsForRun,
+  verifyFinding,
 } from "../ledger/findings.js";
 import { textOverlap } from "../ledger/text-match.js";
 import { addIdea, claimIdea, dropIdea, finishIdea, listIdeas, ruleOutIdea, ruleOutUnchecked } from "../ledger/ideas.js";
@@ -532,6 +533,33 @@ async function solvedAction(ctx: ActionContext): Promise<ActionResult> {
   };
 }
 
+/**
+ * confirm-solved is only independent validation if the confirmer has no stake in the answer's
+ * content and an unconflicted member has reviewed each artifact it rests on at that artifact's
+ * current revision. A confirmer who owns a cited artifact or authored a cited finding is refused, as
+ * is a confirmation of an answer whose named artifact only its own owner or the answer's authors have
+ * seen. Both are gating refusals: the proposer gets an unconflicted confirmer, or the artifact gets
+ * an independent review, and the answer is validated afresh (#144).
+ */
+function confirmSolvedIndependence(ctx: ActionContext, runId: string, proposal: { member: string; text: string }): void {
+  const conflicted = answerConflictedMembers(ctx.hordeDir, runId, proposal.text);
+  const mine = conflicted.get(ctx.member);
+  if (mine && ctx.member !== proposal.member) {
+    throw new Error(
+      `horde: you cannot validate this answer independently; it rests on your own ${mine.join(", ")}. ` +
+        "An unconflicted member - one who neither owns a cited artifact nor authored a cited finding - must confirm it.",
+    );
+  }
+  const exclude = new Set<string>([proposal.member, ...conflicted.keys()]);
+  const unreviewed = answerArtifactsLackingReview(ctx.hordeDir, runId, proposal.text, exclude);
+  if (unreviewed.length) {
+    throw new Error(
+      `horde: the answer names ${unreviewed.join(", ")}, which no unconflicted member has reviewed at the current revision; ` +
+        "an independent current-revision review of each cited artifact is required before the answer is validated.",
+    );
+  }
+}
+
 async function confirmSolvedAction(ctx: ActionContext): Promise<ActionResult> {
   const runId = requireRun(ctx);
   const proposal = readSolved(path.join(ctx.hordeDir, "runs", runId));
@@ -539,6 +567,7 @@ async function confirmSolvedAction(ctx: ActionContext): Promise<ActionResult> {
   if (stale) throw new Error(`horde: the pending answer ${stale}; it cannot be validated until ${proposal?.member} re-proposes against the current findings`);
   const unsettled = proposal ? unsettledAnswerFacts(ctx, proposal.text) : undefined;
   if (unsettled) throw new Error(`horde: the pending answer ${unsettled}; close the idea or resolve the claim before validating it`);
+  if (proposal) confirmSolvedIndependence(ctx, runId, proposal);
   const answer = await confirmSolved(ctx.hordeDir, runId, ctx.member, ctx.params.text, ctx.params.revision);
   if (!answer.ok) throw new Error(`horde: ${answer.reason}`);
   if (answer.reason !== "validated") {

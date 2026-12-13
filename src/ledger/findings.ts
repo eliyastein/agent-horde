@@ -1,6 +1,6 @@
 import * as fs from "node:fs";
 import { createHash } from "node:crypto";
-import { collaborationState, hasUncheckedScope } from "./collaboration.js";
+import { collaborationState, hasUncheckedScope, latestArtifactReviews } from "./collaboration.js";
 import type { ArtifactRecord, PeerMessage, ReviewRecord } from "./collaboration.js";
 import { formatClock } from "../format.js";
 import { RUN_HEADING } from "./board.js";
@@ -666,6 +666,41 @@ export function answerCitations(findings: FindingEntry[], text: string, artifact
     if (new RegExp(`\\b${artifact.id}\\b`).test(text)) cites[artifact.id] = artifact.hash;
   }
   return cites;
+}
+
+/**
+ * Members who cannot independently validate an answer because it rests on their own work: the owner
+ * of any artifact the answer names and the author of any live finding it cites. Each maps to the
+ * citations that conflict them, so a refusal can say why. The proposer is gated separately (#144).
+ */
+export function answerConflictedMembers(hordeDir: string, runId: string, text: string): Map<string, string[]> {
+  const conflicted = new Map<string, string[]>();
+  const add = (member: string, ref: string): void => {
+    const refs = conflicted.get(member) ?? [];
+    if (!refs.includes(ref)) refs.push(ref);
+    conflicted.set(member, refs);
+  };
+  for (const finding of listFindingsForRun(hordeDir, runId)) {
+    if (finding.supersededBy === undefined && new RegExp(`\\bF${finding.id}\\b`).test(text)) add(finding.author, `F${finding.id}`);
+  }
+  for (const artifact of collaborationState(hordeDir, runId).artifacts) {
+    if (new RegExp(`\\b${artifact.id}\\b`).test(text)) add(artifact.owner, artifact.id);
+  }
+  return conflicted;
+}
+
+/**
+ * Artifacts an answer names that no member outside `exclude` has reviewed at the current revision.
+ * confirm-solved requires an independent current-revision review of each cited artifact, so an answer
+ * cannot be validated while an artifact it rests on has only been seen by its owner or the answer's
+ * own authors (#144).
+ */
+export function answerArtifactsLackingReview(hordeDir: string, runId: string, text: string, exclude: Set<string>): string[] {
+  const state = collaborationState(hordeDir, runId);
+  return state.artifacts
+    .filter((artifact) => new RegExp(`\\b${artifact.id}\\b`).test(text))
+    .filter((artifact) => !latestArtifactReviews(state, artifact).some((review) => !exclude.has(review.actor)))
+    .map((artifact) => artifact.id);
 }
 
 /**
