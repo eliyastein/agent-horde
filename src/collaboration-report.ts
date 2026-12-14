@@ -8,6 +8,7 @@ import { findingReviewState, findingRevision, listFindingsForRun } from "./ledge
 import { listIdeas } from "./ledger/ideas.js";
 import { LEDGER_NAMES, writeFileAtomic } from "./ledger/files.js";
 import { currentTarget, hashText, targetInfo } from "./tool/collaboration-target.js";
+import { missingResourcePaths } from "./citation-paths.js";
 
 export interface CollaborationReport {
   runId: string;
@@ -252,6 +253,7 @@ export function freezeAcceptance(hordeDir: string, runId: string, startIdeaId = 
     if (check.status === "limited") issues.push(`${check.target}: independently reviewed with limitations; full claim coverage is not established (see ${check.reviews.map((r) => r.id).join(", ")})`);
     if (check.status === "disputed") issues.push(`${check.target}: current revision has a refuting review`);
   }
+  for (const issue of missingResourcePaths(hordeDir, runId)) issues.push(issue);
   const coverage = coverageCounts(findingReviews);
   const runDir = path.join(hordeDir, "runs", runId);
   const snapshot = { report, findings, findingReviews, ideas, issues, notes: report.notes, limits: report.limits };
