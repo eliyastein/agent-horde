@@ -216,6 +216,26 @@ function runVerifier(hordeDir: string, runId: string): string | undefined {
   return /^Verifier: (member-\d+)/m.exec(fs.readFileSync(task, "utf8"))?.[1];
 }
 
+interface CoverageCounts {
+  full: number;
+  limited: number;
+  unreviewed: number;
+  disputed: number;
+  legacy: number;
+  superseded: number;
+}
+
+/** Review-coverage totals by status, so a surface reports full / limited / unreviewed as distinct numbers rather than one tally (#164). */
+function coverageCounts(checks: { status: string }[]): CoverageCounts {
+  const of = (status: string): number => checks.filter((c) => c.status === status).length;
+  return { full: of("full"), limited: of("limited"), unreviewed: of("unreviewed"), disputed: of("disputed"), legacy: of("legacy"), superseded: of("superseded") };
+}
+
+/** One acceptance-header line stating the coverage split, so 0 full-scope cannot read as settled. */
+function coverageLine(c: CoverageCounts, total: number): string {
+  return `Finding review coverage: ${c.full} full-scope, ${c.limited} limited/inconclusive, ${c.unreviewed} unreviewed, ${c.disputed} disputed, ${c.legacy} legacy-only, ${c.superseded} superseded (of ${total})`;
+}
+
 /** Freeze all synthesis inputs together after workers/repair sessions have exited. */
 export function freezeAcceptance(hordeDir: string, runId: string, startIdeaId = 0): { status: string; hash: string; issues: string[] } {
   const report = loadCollaborationReport(hordeDir, runId, true);
@@ -232,6 +252,7 @@ export function freezeAcceptance(hordeDir: string, runId: string, startIdeaId = 
     if (check.status === "limited") issues.push(`${check.target}: independently reviewed with limitations; full claim coverage is not established (see ${check.reviews.map((r) => r.id).join(", ")})`);
     if (check.status === "disputed") issues.push(`${check.target}: current revision has a refuting review`);
   }
+  const coverage = coverageCounts(findingReviews);
   const runDir = path.join(hordeDir, "runs", runId);
   const snapshot = { report, findings, findingReviews, ideas, issues, notes: report.notes, limits: report.limits };
   const hash = hashText(JSON.stringify(snapshot));
@@ -239,10 +260,10 @@ export function freezeAcceptance(hordeDir: string, runId: string, startIdeaId = 
   const status = issues.length ? "incomplete" : "reviewed";
   const findingRevisions = new Map(findings.map((f) => [`F${f.id}`, findingRevision(f)]));
   writeFileAtomic(path.join(runDir, "COLLABORATION.md"), collaborationMarkdown(report, findingRevisions));
-  writeFileAtomic(path.join(runDir, "ACCEPTANCE.json"), JSON.stringify({ ...snapshot, hash, status }, null, 2));
+  writeFileAtomic(path.join(runDir, "ACCEPTANCE.json"), JSON.stringify({ ...snapshot, coverage, hash, status }, null, 2));
   const limitsSection = report.limits.length ? `\n\n## Accepted with limits\n\n${report.limits.map((l) => `- ${l}`).join("\n")}` : "";
   const notesSection = report.notes.length ? `\n\n## Infra notes (not counted against acceptance)\n\n${report.notes.map((n) => `- ${n}`).join("\n")}` : "";
-  writeFileAtomic(path.join(runDir, "ACCEPTANCE.md"), `# Acceptance ${runId}\n\nStatus: ${status}\nSnapshot: ${hash}\nEvent sequence: ${report.sequence}\n\n${issues.map((i) => `- ${i}`).join("\n")}${limitsSection}${notesSection}\n`);
+  writeFileAtomic(path.join(runDir, "ACCEPTANCE.md"), `# Acceptance ${runId}\n\nStatus: ${status}\nSnapshot: ${hash}\nEvent sequence: ${report.sequence}\n${coverageLine(coverage, findings.length)}\n\n${issues.map((i) => `- ${i}`).join("\n")}${limitsSection}${notesSection}\n`);
   const dir = path.join(runDir, "snapshot");
   fs.mkdirSync(dir, { recursive: true });
   for (const name of LEDGER_NAMES) {
