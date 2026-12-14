@@ -155,7 +155,7 @@ export const HordeParams = Type.Object({
     }),
   ),
   supersedes: Type.Optional(
-    Type.Integer({ description: "For a finding: F# this finding corrects or overturns" }),
+    Type.Integer({ description: "For a finding: F# this finding corrects or overturns. For a fact: T# this corrected fact withdraws as a false or outdated dead end (it bypasses dedup and marks T# no longer current ground)." }),
   ),
 });
 

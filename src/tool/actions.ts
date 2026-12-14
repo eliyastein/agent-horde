@@ -2,7 +2,7 @@ import { postBoard } from "../ledger/board.js";
 import { assertClaim, confirmClaim, contestClaim, listClaims, retractClaim, supersedeClaim } from "../ledger/claims.js";
 import type { ClaimEntry } from "../ledger/claims.js";
 import { listConcerns } from "../ledger/concerns.js";
-import { addFact, factUnsettled, listFacts, unsettledFactCitations } from "../ledger/facts.js";
+import { addFact, factUnsettled, listFacts, supersededFactCitations, unsettledFactCitations } from "../ledger/facts.js";
 import type { FactEntry } from "../ledger/facts.js";
 import * as path from "node:path";
 import { CLUSTER_THRESHOLD } from "../ledger/clusters.js";
@@ -305,7 +305,11 @@ async function factAction({ hordeDir, member, params }: ActionContext): Promise<
     member,
     params.text,
     params.deltaOf,
+    params.supersedes,
   );
+  if (fact.supersedes !== undefined) {
+    return { text: `Recorded fact T${fact.id}, superseding T${fact.supersedes}: ${fact.text}. T${fact.supersedes} is no longer current ground.`, id: fact.id };
+  }
   if (duplicateOf) {
     return {
       text: corroborationFull
@@ -324,6 +328,7 @@ async function factAction({ hordeDir, member, params }: ActionContext): Promise<
 
 function factLines(hordeDir: string): string[] {
   const status = (fact: FactEntry): string => {
+    if (fact.supersededBy !== undefined) return ` [superseded by T${fact.supersededBy}; not current ground]`;
     if (!fact.provisionalOn) return "";
     return factUnsettled(hordeDir, fact) ? ` [provisional: ${fact.provisionalOn} open]` : ` [was provisional on ${fact.provisionalOn}, now closed]`;
   };
@@ -338,6 +343,8 @@ function factsAction({ hordeDir, siblings }: ActionContext): ActionResult {
 
 /** An answer that quotes a provisional fact as settled asserts what an open idea is still auditing. */
 function unsettledAnswerFacts(ctx: ActionContext, text: string): string | undefined {
+  const superseded = supersededFactCitations(ctx.hordeDir, text);
+  if (superseded.length) return `quotes superseded ${superseded.join(", ")}`;
   const unsettled = unsettledFactCitations(ctx.hordeDir, text);
   return unsettled.length ? `quotes provisional ${unsettled.join(", ")}` : undefined;
 }
