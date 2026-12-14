@@ -4,6 +4,27 @@ Notable changes to agent-horde. The format follows Keep a Changelog; versions fo
 
 ## [Unreleased]
 
+## [0.8.2] - 2026-12-14
+
+### Fixed
+
+- Review coverage is graded from the meaning of a review's `unchecked` field, not its emptiness. A
+  review that states nothing is unchecked ("none", or a prose negation) now counts as full coverage
+  instead of being miscounted as limited because the field was non-empty (#148).
+- The verifier claim-block gate counts findings no member has reviewed at the current revision, so it
+  no longer blocks the verifier once other members have drained the review queue, and freeze flags a
+  finding authored by the verifier as needing an independent peer check (#142).
+- `confirm-solved` is independent of the answer's content: a member who owns an artifact the answer
+  names or authored a finding it cites can no longer supply the confirmation, and a confirmation is
+  refused while an artifact the answer rests on has no current-revision review by an unconflicted
+  member (#144).
+- `ACCEPTANCE.md` and `ACCEPTANCE.json` state the finding-review coverage split (full-scope, limited,
+  unreviewed, disputed, legacy, superseded) as distinct counts, so a run where no finding reached
+  full scope cannot read as settled from a single supporting tally (#164).
+- A running member's liveness counts any streamed session event (a tool call, an assistant message),
+  not only a ledger write, so a member actively probing through the shell is no longer reset as
+  stalled; a member with neither signal for the stall window is still reset as a genuine hang (#159).
+
 ## [0.8.1] - 2026-12-11
 
 ### Security
