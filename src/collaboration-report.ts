@@ -9,6 +9,7 @@ import { listIdeas } from "./ledger/ideas.js";
 import { LEDGER_NAMES, writeFileAtomic } from "./ledger/files.js";
 import { currentTarget, hashText, targetInfo } from "./tool/collaboration-target.js";
 import { missingResourcePaths } from "./citation-paths.js";
+import { recordEvent } from "./ledger/events.js";
 
 export interface CollaborationReport {
   runId: string;
@@ -235,6 +236,37 @@ function coverageCounts(checks: { status: string }[]): CoverageCounts {
 /** One acceptance-header line stating the coverage split, so 0 full-scope cannot read as settled. */
 function coverageLine(c: CoverageCounts, total: number): string {
   return `Finding review coverage: ${c.full} full-scope, ${c.limited} limited/inconclusive, ${c.unreviewed} unreviewed, ${c.disputed} disputed, ${c.legacy} legacy-only, ${c.superseded} superseded (of ${total})`;
+}
+
+/** The current revision of a blocking message's target (an F# finding or an A# artifact), if known. */
+function blockerTargetRevision(state: CollaborationState, findings: ReturnType<typeof listFindingsForRun>, target: string): string | undefined {
+  const finding = findings.find((f) => `F${f.id}` === target);
+  if (finding) return findingRevision(finding);
+  return state.artifacts.find((a) => a.id === target)?.hash;
+}
+
+/**
+ * At wind-down a blocking challenge whose target was revised after the challenge was raised is
+ * auto-resolved: the owner already published the change the challenge asked for, so the challenge
+ * stops reading as a live dispute instead of holding acceptance on a fix that was made. A challenge
+ * whose target is unchanged is left open, because at this layer it cannot be told apart from a real
+ * unaddressed dispute; a genuine refutation also still marks its target disputed through review
+ * coverage, independent of this (#149). Call this once, at finalize, before the acceptance freeze.
+ */
+export async function clearOrphanedBlockers(hordeDir: string, runId: string): Promise<number> {
+  const state = collaborationState(hordeDir, runId);
+  const findings = listFindingsForRun(hordeDir, runId);
+  const clearances: Array<{ id: string; text: string; refs: string[] }> = [];
+  for (const m of state.messages) {
+    if (!m.blocking || m.state === "resolved") continue;
+    const current = blockerTargetRevision(state, findings, m.target);
+    if (m.revision !== undefined && current !== undefined && current !== m.revision) {
+      clearances.push({ id: m.id, refs: [], text: `auto-resolved at wind-down: ${m.target} was revised to @${current.slice(0, 12)} after the ${m.kind} was raised, so the requested change is taken as made` });
+    }
+  }
+  if (clearances.length === 0) return 0;
+  await recordEvent({ hordeDir, runId, actor: "parent" }, "wind-down-clear", { payload: { clearances } });
+  return clearances.length;
 }
 
 /** Freeze all synthesis inputs together after workers/repair sessions have exited. */
