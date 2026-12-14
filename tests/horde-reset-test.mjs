@@ -123,8 +123,8 @@ if (process.argv.includes("--mode")) {
 
   const m1 = log(dir1, "member-1");
   assert.equal(count(m1, /^\[horde\] spawn:/gm), 3, `member-1 is spawned three times:\n${m1}`);
-  assert.match(m1, /^\[horde\] reset 1: stalled: no ledger write for \d+m$/m);
-  assert.match(m1, /^\[horde\] reset 2: stalled: no ledger write for \d+m$/m);
+  assert.match(m1, /^\[horde\] reset 1: stalled: no activity for \d+m$/m);
+  assert.match(m1, /^\[horde\] reset 2: stalled: no activity for \d+m$/m);
   assert.ok(!fs.existsSync(path.join(dir1, ".hb-member-1")), "a stalled member never wrote a heartbeat");
 
   await command.handler("stop-hard", ctx);
@@ -133,14 +133,14 @@ if (process.argv.includes("--mode")) {
   const resetsLine = report.split("\n").find((l) => l.startsWith("- resets: "));
   assert.ok(resetsLine, "the diagnosis lists the resets");
   assert.equal(count(resetsLine, new RegExp(`member-2 \\(${CAUSE}\\)`, "g")), 2, resetsLine);
-  assert.equal(count(resetsLine, /member-1 \(stalled: no ledger write for \d+m\)/g), 2, resetsLine);
+  assert.equal(count(resetsLine, /member-1 \(stalled: no activity for \d+m\)/g), 2, resetsLine);
   assert.match(report, /^## Resets$/m);
   assert.match(report, new RegExp(`^- \\d\\d:\\d\\d:\\d\\d member-2: ${CAUSE}; released #1; closed none; lost \\d+ turns, \\d+ tool calls, \\d+ tok$`, "m"));
   assert.match(report, /^- member-1: stopped \(killed\) .*, 2 reset\(s\)$/m);
   assert.match(report, new RegExp(`^- member-2: failed \\(${CAUSE}\\) .*, 2 reset\\(s\\)$`, "m"));
   const summary = fs.readFileSync(path.join(dir1, "SUMMARY.md"), "utf-8");
   assert.match(summary, new RegExp(`^resets: 2 \\(${CAUSE}; ${CAUSE}\\)$`, "m"));
-  assert.match(summary, /^resets: 2 \(stalled: no ledger write for \d+m; stalled: no ledger write for \d+m\)$/m);
+  assert.match(summary, /^resets: 2 \(stalled: no activity for \d+m; stalled: no activity for \d+m\)$/m);
   const parsed = member.parseMemberLog(m2);
   assert.equal(parsed.resets.length, 2);
   assert.match(parsed.resets[0], new RegExp(`^${CAUSE}$`));
