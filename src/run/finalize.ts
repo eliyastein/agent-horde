@@ -11,7 +11,7 @@ import {
   stripCitations,
 } from "../citations.js";
 import { errorMessage, oneLine } from "../format.js";
-import { freezeAcceptance } from "../collaboration-report.js";
+import { clearOrphanedBlockers, freezeAcceptance } from "../collaboration-report.js";
 import { lastBoardPostsByMember, lateBoardPosts, postBoard } from "../ledger/board.js";
 import { listClaims, markClaimsUnverified } from "../ledger/claims.js";
 import type { ClaimEntry } from "../ledger/claims.js";
@@ -636,6 +636,7 @@ export async function finalizeRun(state: HordeState, swarm: Swarm, run: HordeRun
     const answer = settleSolved(run);
     const releasedIdeas = await reconcileRun(run);
     const ledgers = readRunLedgers(run);
+    await clearOrphanedBlockers(run.hordeDir, run.id);
     const acceptance = freezeAcceptance(run.hordeDir, run.id, run.startIdeaId);
     run.acceptance = acceptance.status;
     run.snapshotHash = acceptance.hash;
