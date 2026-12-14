@@ -15,6 +15,10 @@ export interface FactEntry {
   corroborators: string[];
   /** The open idea (`#12`) or contested claim (`C3`) that was still auditing the subject when the fact was filed. */
   provisionalOn?: string | undefined;
+  /** A later fact this one supersedes: a correction filed to withdraw a false dead end. */
+  supersedes?: number | undefined;
+  /** Set when a later fact declared it supersedes this one; such a fact is no longer current ground. */
+  supersededBy?: number | undefined;
   headingLine: number;
 }
 
@@ -29,6 +33,8 @@ export function parseFacts(content: string): FactEntry[] {
     const delta = /delta=#?T?(\d+)/.exec(meta);
     const corr = /corr=([^\s]+)/.exec(meta);
     const prov = /prov=([^\s]+)/.exec(meta);
+    const supersedes = /\bsupersedes=#?T?(\d+)/.exec(meta);
+    const supersededBy = /\bsupersededby=#?T?(\d+)/i.exec(meta);
     facts.push({
       id: Number(match[1]),
       text: match[2] ?? "",
@@ -36,6 +42,8 @@ export function parseFacts(content: string): FactEntry[] {
       deltaOf: delta ? Number(delta[1]) : undefined,
       corroborators: corr?.[1] ? corr[1].split(",").map((s) => s.trim()).filter(Boolean) : [],
       provisionalOn: prov?.[1],
+      supersedes: supersedes ? Number(supersedes[1]) : undefined,
+      supersededBy: supersededBy ? Number(supersededBy[1]) : undefined,
       headingLine: lineIndex,
     });
   });
@@ -91,10 +99,20 @@ function addFactCorroborator(content: string, entry: FactEntry, author: string):
   return lines.join("\n");
 }
 
-function factEntry(author: string, text: string, id: number, deltaOf?: number, provisionalOn?: string): string {
-  const delta = deltaOf !== undefined ? `  delta=#T${deltaOf}` : "";
-  const prov = provisionalOn ? `  prov=${provisionalOn}` : "";
-  return `\n- [T${id}] ${text}  @${author}${delta}${prov}\n`;
+function factEntry(author: string, text: string, id: number, meta: { deltaOf?: number; provisionalOn?: string; supersedes?: number } = {}): string {
+  const delta = meta.deltaOf !== undefined ? `  delta=#T${meta.deltaOf}` : "";
+  const prov = meta.provisionalOn ? `  prov=${meta.provisionalOn}` : "";
+  const sup = meta.supersedes !== undefined ? `  supersedes=T${meta.supersedes}` : "";
+  return `\n- [T${id}] ${text}  @${author}${delta}${prov}${sup}\n`;
+}
+
+/** Mark the superseded fact's line so it is no longer read as current ground. */
+function markFactSupersededBy(content: string, supersededId: number, byId: number): string {
+  const lines = content.split("\n");
+  const index = lines.findIndex((line) => Number(/^- \[T(\d+)\]/.exec(line)?.[1]) === supersededId);
+  if (index < 0 || /\bsupersededby=/i.test(lines[index] ?? "")) return content;
+  lines[index] = `${lines[index]}  supersededBy=T${byId}`;
+  return lines.join("\n");
 }
 
 interface AddFactResult {
@@ -121,6 +139,7 @@ export async function addFact(
   author: string,
   text: string | undefined,
   deltaOf?: number,
+  supersedes?: number,
 ): Promise<AddFactResult> {
   const body = oneLine(stripLeadingId(requireText(text, "fact")), 300);
   requireConcrete(body, "fact");
@@ -130,6 +149,19 @@ export async function addFact(
     const facts = parseFacts(content);
     if (deltaOf !== undefined && !facts.some((fact) => fact.id === deltaOf)) {
       throw new Error(`horde: fact T${deltaOf} does not exist; a delta must reference an existing fact`);
+    }
+    // A correction that withdraws a false fact files a new fact and marks the old one superseded.
+    // It bypasses dedup on purpose: the corrected fact is near-identical to the one it replaces, and
+    // accreting it as a corroborator would leave the false dead end reading as current ground (#145).
+    if (supersedes !== undefined) {
+      const target = facts.find((fact) => fact.id === supersedes);
+      if (!target) throw new Error(`horde: fact T${supersedes} does not exist; cannot supersede it`);
+      if (target.supersededBy !== undefined) throw new Error(`horde: fact T${supersedes} is already superseded by T${target.supersededBy}`);
+      const id = facts.reduce((max, fact) => Math.max(max, fact.id), 0) + 1;
+      const provisionalOn = provisionalSubject(hordeDir, body);
+      writeFileAtomic(factsPath, markFactSupersededBy(content, supersedes, id));
+      appendEntry(factsPath, factEntry(author, body, id, { deltaOf, provisionalOn, supersedes }));
+      return { fact: { id, text: body, author, deltaOf, corroborators: [], provisionalOn, supersedes, headingLine: -1 } };
     }
     // A duplicate fact records the second reporter as a corroborator, the way a
     // duplicate finding does, up to one independent corroborator; a third wording
@@ -164,7 +196,7 @@ export async function addFact(
     }
     const id = facts.reduce((max, fact) => Math.max(max, fact.id), 0) + 1;
     const provisionalOn = provisionalSubject(hordeDir, body);
-    appendEntry(factsPath, factEntry(author, body, id, deltaOf, provisionalOn));
+    appendEntry(factsPath, factEntry(author, body, id, { deltaOf, provisionalOn }));
     return { fact: { id, text: body, author, deltaOf, corroborators: [], provisionalOn, headingLine: -1 } };
   });
 }
@@ -173,4 +205,12 @@ export function listFacts(hordeDir: string): FactEntry[] {
   const factsPath = hordePaths(hordeDir).facts;
   if (!fs.existsSync(factsPath)) return [];
   return parseFacts(fs.readFileSync(factsPath, "utf-8"));
+}
+
+/** T# ids a text cites whose fact has been superseded by a correction, each named with its successor. */
+export function supersededFactCitations(hordeDir: string, text: string): string[] {
+  const cited = new Set([...text.matchAll(/\bT(\d+)\b/g)].map((m) => Number(m[1])));
+  return listFacts(hordeDir)
+    .filter((fact) => cited.has(fact.id) && fact.supersededBy !== undefined)
+    .map((fact) => `T${fact.id} (now T${fact.supersededBy})`);
 }
