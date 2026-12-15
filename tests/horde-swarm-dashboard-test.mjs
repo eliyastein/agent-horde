@@ -216,6 +216,27 @@ assert.ok(factsPage.body.includes(`<h2>h1 &mdash; <a href="/runs/${layout.runIds
 assert.ok(factsPage.body.includes("a fact only h2 knows"), "the h2 fact shows on the swarm-wide facts page");
 assert.ok(factsPage.body.includes("ids repeat per horde"), "the page says ids are per horde");
 
+// A reference in a horde's ledger to a carried id the horde does not own links to the project page
+// that holds it, not the horde's blank anchor; its own id links to its own page; an unknown id is
+// left unlinked (#187). The project corpus owns F1+F2; h1 owns its own F1.
+fs.writeFileSync(path.join(hordeDir, "FINDINGS.md"),
+  "# Findings\n\n## Run 20260101-000000 (2026-01-01 00:00:00): carried corpus [TASK.md sha256:abc123]\n\n" +
+  "### 00:00:01 member-1 [F1] imp=medium conf=high sup=tested concern=carried-one\ncarried corpus finding one.\n\n" +
+  "### 00:00:02 member-1 [F2] imp=medium conf=high sup=tested concern=carried-two\ncarried corpus finding two.\n");
+fs.writeFileSync(path.join(layout.hordeDirs[0], "FINDINGS.md"),
+  `# Findings\n\n## Run ${layout.runIds[0]} (2026-10-24 10:05:00): slice 1 [TASK.md sha256:def456]\n\n` +
+  "### 10:05:01 member-1 [F1] imp=medium conf=high sup=tested concern=h1-own\nh1's own finding one.\n");
+fs.appendFileSync(path.join(layout.hordeDirs[0], "IDEAS.md"), "\n- [~] #7 probe the boundary  @member-1: chains own F1 carried F2 unknown F9\n");
+const ideasAgg = get(`/swarms/${layout.id}/ideas`).body;
+assert.ok(ideasAgg.includes(`href="/runs/${layout.runIds[0]}/findings#F1">F1</a>`), `own F1 links to the horde page:\n${ideasAgg}`);
+assert.ok(ideasAgg.includes(`href="/findings#F2">F2</a>`), `carried F2 links to the project page:\n${ideasAgg}`);
+assert.ok(!ideasAgg.includes("#F9"), "an id no reachable ledger owns is left unlinked");
+// The standalone horde run page resolves carried references the same way.
+const hordeIdeas = get(`/runs/${layout.runIds[0]}/ideas`).body;
+assert.ok(hordeIdeas.includes(`href="/runs/${layout.runIds[0]}/findings#F1">F1</a>`), "own F1 on the horde page");
+assert.ok(hordeIdeas.includes(`href="/findings#F2">F2</a>`), "carried F2 resolves to project from the horde page");
+assert.ok(!hordeIdeas.includes("#F9"), "unknown id unlinked on the horde page");
+
 // A swarm with no hordes on disk still renders rather than 500ing.
 fs.mkdirSync(path.join(hordeDir, "swarms", "20261024-070000"));
 const emptySwarm = get("/swarms/20261024-070000/findings");
