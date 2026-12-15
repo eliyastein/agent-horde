@@ -19,6 +19,8 @@ export interface FactEntry {
   supersedes?: number | undefined;
   /** Set when a later fact declared it supersedes this one; such a fact is no longer current ground. */
   supersededBy?: number | undefined;
+  /** The member who withdrew this fact with no replacement; a retracted fact is no longer current ground. */
+  retractedBy?: string | undefined;
   headingLine: number;
 }
 
@@ -35,6 +37,7 @@ export function parseFacts(content: string): FactEntry[] {
     const prov = /prov=([^\s]+)/.exec(meta);
     const supersedes = /\bsupersedes=#?T?(\d+)/.exec(meta);
     const supersededBy = /\bsupersededby=#?T?(\d+)/i.exec(meta);
+    const retractedBy = /\bretractedby=(\S+)/i.exec(meta);
     facts.push({
       id: Number(match[1]),
       text: match[2] ?? "",
@@ -44,6 +47,7 @@ export function parseFacts(content: string): FactEntry[] {
       provisionalOn: prov?.[1],
       supersedes: supersedes ? Number(supersedes[1]) : undefined,
       supersededBy: supersededBy ? Number(supersededBy[1]) : undefined,
+      retractedBy: retractedBy?.[1],
       headingLine: lineIndex,
     });
   });
@@ -115,6 +119,15 @@ function markFactSupersededBy(content: string, supersededId: number, byId: numbe
   return lines.join("\n");
 }
 
+/** Mark a withdrawn fact's line with the retracting member so it is no longer read as current ground. */
+function markFactRetractedBy(content: string, retractedId: number, author: string): string {
+  const lines = content.split("\n");
+  const index = lines.findIndex((line) => Number(/^- \[T(\d+)\]/.exec(line)?.[1]) === retractedId);
+  if (index < 0 || /\bretractedby=/i.test(lines[index] ?? "")) return content;
+  lines[index] = `${lines[index]}  retractedBy=${author}`;
+  return lines.join("\n");
+}
+
 interface AddFactResult {
   fact: FactEntry;
   duplicateOf?: FactEntry;
@@ -157,6 +170,7 @@ export async function addFact(
       const target = facts.find((fact) => fact.id === supersedes);
       if (!target) throw new Error(`horde: fact T${supersedes} does not exist; cannot supersede it`);
       if (target.supersededBy !== undefined) throw new Error(`horde: fact T${supersedes} is already superseded by T${target.supersededBy}`);
+      if (target.retractedBy !== undefined) throw new Error(`horde: fact T${supersedes} was retracted by ${target.retractedBy}; it is already not current ground`);
       const id = facts.reduce((max, fact) => Math.max(max, fact.id), 0) + 1;
       const provisionalOn = provisionalSubject(hordeDir, body);
       writeFileAtomic(factsPath, markFactSupersededBy(content, supersedes, id));
@@ -201,6 +215,26 @@ export async function addFact(
   });
 }
 
+/**
+ * Withdraw a fact with no replacement: a false or unfounded dead end that steered members away from
+ * retrievable evidence. The fact stays in the ledger for provenance but no longer reads as current
+ * ground, so readers stop inheriting the false negative (#145).
+ */
+export async function retractFact(hordeDir: string, author: string, id: number): Promise<FactEntry> {
+  return withHordeLock(hordeDir, author, () => {
+    const factsPath = hordePaths(hordeDir).facts;
+    const content = fs.existsSync(factsPath) ? fs.readFileSync(factsPath, "utf-8") : "";
+    const fact = parseFacts(content).find((entry) => entry.id === id);
+    if (!fact) throw new Error(`horde: fact T${id} does not exist; cannot retract it`);
+    if (fact.retractedBy !== undefined) throw new Error(`horde: fact T${id} is already retracted by ${fact.retractedBy}`);
+    if (fact.supersededBy !== undefined) {
+      throw new Error(`horde: fact T${id} is superseded by T${fact.supersededBy}; it is already not current ground`);
+    }
+    writeFileAtomic(factsPath, markFactRetractedBy(content, id, author));
+    return { ...fact, retractedBy: author };
+  });
+}
+
 export function listFacts(hordeDir: string): FactEntry[] {
   const factsPath = hordePaths(hordeDir).facts;
   if (!fs.existsSync(factsPath)) return [];
@@ -213,4 +247,12 @@ export function supersededFactCitations(hordeDir: string, text: string): string[
   return listFacts(hordeDir)
     .filter((fact) => cited.has(fact.id) && fact.supersededBy !== undefined)
     .map((fact) => `T${fact.id} (now T${fact.supersededBy})`);
+}
+
+/** T# ids a text cites whose fact has been retracted with no replacement, so it is not current ground. */
+export function retractedFactCitations(hordeDir: string, text: string): string[] {
+  const cited = new Set([...text.matchAll(/\bT(\d+)\b/g)].map((m) => Number(m[1])));
+  return listFacts(hordeDir)
+    .filter((fact) => cited.has(fact.id) && fact.retractedBy !== undefined)
+    .map((fact) => `T${fact.id} (retracted by ${fact.retractedBy})`);
 }
