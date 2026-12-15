@@ -1,6 +1,8 @@
 // Regression for issue #145: a false dead-end fact can be withdrawn by a correction that supersedes
 // it. The superseding fact bypasses dedup (so it is not accreted into the one it replaces), the old
 // fact stops reading as current ground, and an answer that quotes the superseded fact is refused.
+// A fact can also be retracted outright, with no replacement, when there is nothing to supersede it
+// with; the retracted fact stops reading as current ground the same way.
 import assert from "node:assert/strict";
 import * as fs from "node:fs";
 import * as path from "node:path";
@@ -57,5 +59,36 @@ await assert.rejects(
   new RegExp(`T${bad} is already superseded by T${good.id}`),
 );
 
+// Retract withdraws a fact outright, with no replacement.
+const dead = (await act("member-1", { action: "fact", text: "No public record exists for incident 4471 (single lookup)" })).id;
+const retract = await act("member-2", { action: "fact", retracts: dead });
+assert.match(retract.text, new RegExp(`Retracted fact T${dead}`), `retract receipt: ${retract.text}`);
+assert.equal(retract.id, dead, "retract reports the withdrawn fact's id");
+
+const retracted = facts.listFacts(hordeDir).find((f) => f.id === dead);
+assert.equal(retracted.retractedBy, "member-2", "the fact records who retracted it");
+assert.deepEqual(
+  facts.retractedFactCitations(hordeDir, `nothing found per T${dead}`),
+  [`T${dead} (retracted by member-2)`],
+  "citing the retracted fact is flagged",
+);
+
+const afterRetract = (await act("member-1", { action: "facts" })).text;
+assert.match(afterRetract, new RegExp(`T${dead}.*\\[retracted by member-2; not current ground\\]`), `facts listing marks it:\n${afterRetract}`);
+
+await assert.rejects(
+  act("member-1", { action: "solved", text: `No record exists per T${dead}` }),
+  new RegExp(`quotes retracted T${dead} \\(retracted by member-2\\)`),
+);
+
+// A fact cannot be retracted twice, superseded after retraction, nor retracted after being superseded.
+await assert.rejects(act("member-1", { action: "fact", retracts: dead }), new RegExp(`T${dead} is already retracted by member-2`));
+await assert.rejects(
+  act("member-1", { action: "fact", text: "a replacement for the withdrawn record", supersedes: dead }),
+  new RegExp(`T${dead} was retracted by member-2`),
+);
+await assert.rejects(act("member-1", { action: "fact", retracts: bad }), new RegExp(`T${bad} is superseded by T${good.id}`));
+await assert.rejects(act("member-1", { action: "fact", retracts: 999 }), /fact T999 does not exist/);
+
 fs.rmSync(cwd, { recursive: true, force: true });
-console.log("PASS: issue 145 fact supersede withdraws a false dead end");
+console.log("PASS: issue 145 fact supersede and retract withdraw a false dead end");

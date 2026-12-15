@@ -2,7 +2,7 @@ import { postBoard } from "../ledger/board.js";
 import { assertClaim, confirmClaim, contestClaim, listClaims, retractClaim, supersedeClaim } from "../ledger/claims.js";
 import type { ClaimEntry } from "../ledger/claims.js";
 import { listConcerns } from "../ledger/concerns.js";
-import { addFact, factUnsettled, listFacts, supersededFactCitations, unsettledFactCitations } from "../ledger/facts.js";
+import { addFact, factUnsettled, listFacts, retractedFactCitations, retractFact, supersededFactCitations, unsettledFactCitations } from "../ledger/facts.js";
 import type { FactEntry } from "../ledger/facts.js";
 import * as path from "node:path";
 import { CLUSTER_THRESHOLD } from "../ledger/clusters.js";
@@ -300,6 +300,13 @@ async function amendAction(ctx: ActionContext): Promise<ActionResult> {
 }
 
 async function factAction({ hordeDir, member, params }: ActionContext): Promise<ActionResult> {
+  if (params.retracts !== undefined) {
+    const retracted = await retractFact(hordeDir, member, params.retracts);
+    return {
+      text: `Retracted fact T${retracted.id}: ${retracted.text}. It is no longer current ground; file a fresh fact if a corrected value is warranted.`,
+      id: retracted.id,
+    };
+  }
   const { fact, duplicateOf, corroborationFull } = await addFact(
     hordeDir,
     member,
@@ -328,6 +335,7 @@ async function factAction({ hordeDir, member, params }: ActionContext): Promise<
 
 function factLines(hordeDir: string): string[] {
   const status = (fact: FactEntry): string => {
+    if (fact.retractedBy !== undefined) return ` [retracted by ${fact.retractedBy}; not current ground]`;
     if (fact.supersededBy !== undefined) return ` [superseded by T${fact.supersededBy}; not current ground]`;
     if (!fact.provisionalOn) return "";
     return factUnsettled(hordeDir, fact) ? ` [provisional: ${fact.provisionalOn} open]` : ` [was provisional on ${fact.provisionalOn}, now closed]`;
@@ -343,6 +351,8 @@ function factsAction({ hordeDir, siblings }: ActionContext): ActionResult {
 
 /** An answer that quotes a provisional fact as settled asserts what an open idea is still auditing. */
 function unsettledAnswerFacts(ctx: ActionContext, text: string): string | undefined {
+  const retracted = retractedFactCitations(ctx.hordeDir, text);
+  if (retracted.length) return `quotes retracted ${retracted.join(", ")}`;
   const superseded = supersededFactCitations(ctx.hordeDir, text);
   if (superseded.length) return `quotes superseded ${superseded.join(", ")}`;
   const unsettled = unsettledFactCitations(ctx.hordeDir, text);
