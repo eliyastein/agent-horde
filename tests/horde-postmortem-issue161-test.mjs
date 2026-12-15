@@ -29,9 +29,13 @@ await board.appendRunHeading(hordeDir, runId, "issue 161 fixture");
 
 // A real artifact backs R1's note; R2's note points at a file that was never created.
 fs.writeFileSync(path.join(runDir, "artifacts/real.json"), "{}\n");
+// R3's note cites an existing artifact directory by its horde-dir-relative path, the way
+// members commonly do (`.horde/runs/<id>/artifacts/<dir>`); it must resolve, not double-root.
+fs.mkdirSync(path.join(runDir, "artifacts/lab-dir"), { recursive: true });
 const act = (member, params) => actions.runHordeAction(hordeDir, member, params, runId, { attempt: "a1", requestId: `r-${Math.random()}` });
 await act("member-1", { action: "resource", name: "real lab", note: "http server, results at artifacts/real.json" });
 await act("member-2", { action: "resource", name: "ghost lab", note: "http server, results at artifacts/ghost.json" });
+await act("member-1", { action: "resource", name: "rooted lab", note: `fixtures under .horde/runs/${runId}/artifacts/lab-dir` });
 
 report.freezeAcceptance(hordeDir, runId);
 const acceptance = fs.readFileSync(path.join(runDir, "ACCEPTANCE.md"), "utf8");
@@ -42,6 +46,11 @@ assert.match(
   `the stale registry path is an acceptance issue:\n${acceptance}`,
 );
 assert.doesNotMatch(acceptance, /R1: resource note cites a path that does not exist/, "a note whose path exists is not flagged");
+assert.doesNotMatch(
+  acceptance,
+  /R3: resource note cites a path that does not exist/,
+  `a horde-dir-relative path to an existing directory must resolve:\n${acceptance}`,
+);
 assert.match(acceptance, /^Status: incomplete$/m, "an unresolved registry path holds acceptance incomplete");
 
 fs.rmSync(cwd, { recursive: true, force: true });

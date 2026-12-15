@@ -106,7 +106,11 @@ export function fileNamedUnder(dir: string, name: string, depth = 6): boolean {
  */
 export function missingResourcePaths(hordeDir: string, runId: string): string[] {
   const runDir = path.join(hordeDir, "runs", runId);
-  const roots = [runDir, path.join(runDir, "artifacts"), hordeDir];
+  // A note commonly writes a path already rooted at the horde dir
+  // (`.horde/runs/<id>/artifacts/x`). hordeDir itself ends in `.horde`, so such a
+  // ref only resolves against the target dir above it; resolving it against runDir
+  // or hordeDir would double the `.horde` segment and report a present path missing.
+  const roots = [runDir, path.join(runDir, "artifacts"), hordeDir, path.dirname(hordeDir)];
   const issues: string[] = [];
   for (const resource of listResources(hordeDir)) {
     for (const ref of citedDataFiles(resource.note ?? "")) {
