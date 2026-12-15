@@ -74,6 +74,19 @@ export function validateFindingResourceCitations(
   }
 }
 
+/**
+ * Resource ids a citation may name: the ones this run touched, unioned with every resource in the
+ * registry. A resource carried from an earlier run is cited by id without being touched again, so
+ * resolving a citation against the touched subset alone reports a present resource as missing (#172
+ * sibling). The registry is a superset of the touched set when the run dir is known; the passed
+ * subset is the fallback for a caller with no registry (a unit fixture).
+ */
+function knownResourceIds(run: HordeRun, resources: ResourceEntry[]): Set<number> {
+  const ids = new Set(resources.map((resource) => resource.id));
+  if (run.hordeDir) for (const resource of listResources(run.hordeDir)) ids.add(resource.id);
+  return ids;
+}
+
 export function reportConsistencyWarnings(
   run: HordeRun,
   findings: FindingEntry[],
@@ -81,7 +94,7 @@ export function reportConsistencyWarnings(
   resources: ResourceEntry[],
 ): string[] {
   const warnings = new Set<string>();
-  const resourceIds = new Set(resources.map((resource) => resource.id));
+  const resourceIds = knownResourceIds(run, resources);
   for (const finding of findings) {
     if (!finding.concern) warnings.add(`F${finding.id} has no concern metadata; cluster placement is heuristic`);
     if (!finding.support) warnings.add(`F${finding.id} has no support label`);
@@ -308,7 +321,7 @@ export function generatedArtifactWarnings(
   findings: FindingEntry[] = [],
 ): string[] {
   const warnings: string[] = [];
-  const known = new Set(resources.map((resource) => resource.id));
+  const known = knownResourceIds(run, resources);
   for (const id of resourceCitations(text)) {
     if (!known.has(id)) warnings.push(`${label} cites missing resource R${id}`);
   }
@@ -362,7 +375,7 @@ export function blockingCitations(
   findings: FindingEntry[] = [],
 ): CitationIssue[] {
   const issues: CitationIssue[] = [];
-  const known = new Set(resources.map((resource) => resource.id));
+  const known = knownResourceIds(run, resources);
   for (const id of resourceCitations(text)) {
     if (!known.has(id)) issues.push({ token: `R${id}`, message: `cites missing resource R${id}` });
   }
