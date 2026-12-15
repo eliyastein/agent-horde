@@ -113,6 +113,9 @@ export function missingResourcePaths(hordeDir: string, runId: string): string[] 
   const roots = [runDir, path.join(runDir, "artifacts"), hordeDir, path.dirname(hordeDir)];
   const issues: string[] = [];
   for (const resource of listResources(hordeDir)) {
+    // Only the owning run can amend a note, so a resource carried from an earlier run is not
+    // this run's acceptance debt even when its prior-run path has since gone (#172).
+    if (resource.ownerRunId !== runId) continue;
     for (const ref of citedDataFiles(resource.note ?? "")) {
       const mustBeFile = FILE_EXT.test(ref);
       const present = roots.some((root) => {

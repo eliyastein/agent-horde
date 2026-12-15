@@ -37,6 +37,11 @@ await act("member-1", { action: "resource", name: "real lab", note: "http server
 await act("member-2", { action: "resource", name: "ghost lab", note: "http server, results at artifacts/ghost.json" });
 await act("member-1", { action: "resource", name: "rooted lab", note: `fixtures under .horde/runs/${runId}/artifacts/lab-dir` });
 
+// R4 was claimed in an earlier run and its prior-run path is gone. This run cannot amend it (#172).
+const priorRun = "20261206-120000";
+fs.mkdirSync(path.join(hordeDir, "runs", priorRun), { recursive: true });
+await actions.runHordeAction(hordeDir, "member-1", { action: "resource", name: "carried lab", note: `results at .horde/runs/${priorRun}/artifacts/gone.json` }, priorRun, { attempt: "a0", requestId: "r-prior" });
+
 report.freezeAcceptance(hordeDir, runId);
 const acceptance = fs.readFileSync(path.join(runDir, "ACCEPTANCE.md"), "utf8");
 
@@ -51,6 +56,7 @@ assert.doesNotMatch(
   /R3: resource note cites a path that does not exist/,
   `a horde-dir-relative path to an existing directory must resolve:\n${acceptance}`,
 );
+assert.doesNotMatch(acceptance, /R4: resource note cites/, `a resource owned by an earlier run is not this run's debt:\n${acceptance}`);
 assert.match(acceptance, /^Status: incomplete$/m, "an unresolved registry path holds acceptance incomplete");
 
 fs.rmSync(cwd, { recursive: true, force: true });
