@@ -334,7 +334,14 @@ function readStampedFindings(findingsPath: string): string {
  */
 function outOfRun(all: FindingEntry[], id: number, runId: string, field: string): Error {
   const earlier = all.find((entry) => entry.id === id);
-  if (!earlier) return new Error(`horde: finding F${id} does not exist; ${field} must reference a finding in run ${runId}`);
+  // A carried finding lives in another directory (the project corpus a swarm horde builds on), so it
+  // is absent here rather than present-but-closed; say so instead of "does not exist" (#192).
+  if (!earlier) {
+    return new Error(
+      `horde: finding F${id} is not a finding of run ${runId}; ${field} links findings filed in this run. ` +
+        `If F${id} is carried from an earlier run or the project corpus, name it in this finding's text instead of ${field}`,
+    );
+  }
   return new Error(
     `horde: finding F${id} was filed in earlier run ${earlier.runId} and is closed; ${field} links findings of ` +
       `run ${runId} only. File this as a new finding without ${field} and name F${id} in its text`,
