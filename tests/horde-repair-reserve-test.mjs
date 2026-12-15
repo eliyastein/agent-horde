@@ -12,7 +12,7 @@ const jiti = createJiti(import.meta.url, {
     typebox: `${DEPS}/typebox/build/index.mjs`,
   },
 });
-const { isRevalidation, reserveRevalidationFloors, repairAllowance, repairTarget, repairDemand } = await jiti.import("../src/run/repair.ts");
+const { isRevalidation, reserveRevalidationFloors, repairAllowance, repairTarget, repairDemand, revalidationUnits } = await jiti.import("../src/run/repair.ts");
 
 const msg = (target, over = {}) => ({ id: "m", sender: "member-2", to: "member-1", kind: "review-request", target, state: "delivered", ...over });
 const reval = [msg("answer")];
@@ -54,5 +54,16 @@ assert.equal(repairTarget(revalPlusReattest, floor / 4, floor + 1000, floor, 2),
 assert.equal(repairTarget(revalPlusReattest, 3 * floor, 10 * floor, floor, 2), 3 * floor, "a share already above the obligation is kept");
 // A non-critical attempt keeps its plain share.
 assert.equal(repairTarget(review, floor / 4, 10 * floor, floor, 1), floor / 4, "an administrative attempt is not obligation-sized");
+
+// #173: only the answer thread and one review/reattest it leads to are the critical path. The rest
+// of a re-validator's queue is ordinary work, so a long queue neither reserves nor claims a floor
+// per thread ahead of other members' blockers.
+const longReval = [msg("answer"), ...[1, 2, 3, 4].map((n) => msg(`A${n}`, { blocking: true }))];
+assert.equal(repairDemand(longReval), 5, "the queue still demands five units of ordinary share");
+assert.equal(revalidationUnits(longReval), 2, "its critical path is the answer plus one reattest");
+assert.equal(revalidationUnits(reval), 1, "a lone answer thread is one unit");
+assert.equal(reserveRevalidationFloors(review, [review, longReval]), 2, "the reserve does not grow with the re-validator's queue");
+assert.equal(repairTarget(longReval, floor / 4, 10 * floor, floor, 5), 2 * floor, "the raised target is the critical path, not floor x queue");
+assert.equal(repairTarget(longReval, 3 * floor, 10 * floor, floor, 5), 3 * floor, "a proportional share above it is kept");
 
 console.log("PASS: horde-repair-reserve-test");
