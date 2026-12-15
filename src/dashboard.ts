@@ -29,6 +29,8 @@ import {
   loadSwarmResources,
   loadTranscript,
   loadTranscriptEntry,
+  ledgerDir,
+  ledgerRefTokens,
   MEMBER_RE,
   requireRun,
   swarmHordes,
@@ -441,10 +443,22 @@ function liveSwarmOf(src: DashboardSource): RenderContext["liveSwarm"] {
   return { id: swarm.id, finishing: !running };
 }
 
+/**
+ * A swarm horde's run page reads only the horde's own ledger, so a reference to a carried id the
+ * horde does not own belongs to the project page that holds it, not the horde's blank anchor (#187).
+ */
+function runScopeResolveRef(src: DashboardSource, scope: Scope): RenderContext["resolveRef"] {
+  if (scope.kind !== "run" || !swarmOfRun(scope.runId)) return undefined;
+  const ownRefs = ledgerRefTokens(ledgerDir(src, scope.runId));
+  const projectRefs = ledgerRefTokens(src.hordeDir);
+  return (token) => (ownRefs.has(token) ? "own" : projectRefs.has(token) ? "project" : undefined);
+}
+
 /** The page's place in the nav: its scope, which page-row item it is, and a live swarm for project pages. */
-function pageContext(src: DashboardSource, route: Route, params: string[]): Pick<RenderContext, "scope" | "pageKind" | "liveSwarm"> {
+function pageContext(src: DashboardSource, route: Route, params: string[]): Pick<RenderContext, "scope" | "pageKind" | "liveSwarm" | "resolveRef"> {
   const liveSwarm = route.scope === "project" ? liveSwarmOf(src) : undefined;
-  return { scope: scopeOf(src, route, params), pageKind: route.page, liveSwarm };
+  const scope = scopeOf(src, route, params);
+  return { scope, pageKind: route.page, liveSwarm, resolveRef: runScopeResolveRef(src, scope) };
 }
 
 /** The export costs seconds of work per request, so pages from other sites may not start one. */

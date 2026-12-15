@@ -63,6 +63,13 @@ export interface RenderContext {
   origin?: string | undefined;
   /** Rendering for the static export: no refresh, no export control, native disclosure. */
   export?: boolean | undefined;
+  /**
+   * For a scope whose ledgers may cite a carried project corpus (a swarm horde): where a ledger ref
+   * token (`F42`, `T16`, ...) is anchored - the scope's own page, the project page, or nowhere when no
+   * reachable ledger owns it. Lets a carried reference reach the project page that holds it rather than
+   * the horde's blank anchor (#187).
+   */
+  resolveRef?: ((token: string) => "own" | "project" | undefined) | undefined;
 }
 
 interface Crumb {
@@ -139,7 +146,16 @@ function entityHref(match: RegExpExecArray, ctx: RenderContext, ownRun: string |
   if (member !== undefined) return runId ? memberHref(runId, member) : undefined;
   if (idea !== undefined) return `${pageHref(base, "ideas")}#idea-${idea}`;
   const page = prefix ? ENTITY_PAGE[prefix] : undefined;
-  return page ? `${pageHref(base, page)}#${prefix}${num}` : undefined;
+  if (!page) return undefined;
+  // A carried reference resolves to the ledger that owns the id (the scope's own page, else the
+  // project corpus), not whichever page is in view; an id no reachable ledger owns is left unlinked.
+  if (!ownRun && ctx.resolveRef) {
+    const where = ctx.resolveRef(`${prefix}${num}`);
+    if (where === undefined) return undefined;
+    const refBase = where === "project" ? scopeBase(undefined) : base;
+    return `${pageHref(refBase, page)}#${prefix}${num}`;
+  }
+  return `${pageHref(base, page)}#${prefix}${num}`;
 }
 
 /**
@@ -915,8 +931,13 @@ function swarmLedgerPage<T>(
   ctx: RenderContext,
 ): string {
   const crumbs: Crumb[] = [{ text: "runs", href: "/" }, { text: `swarm ${vm.swarmId}`, href: swarmHref(vm.swarmId) }, { text: kind }];
-  // Links inside a section (member names, finding bodies, idea anchors) belong to that horde.
-  const sectionCtx = (runId: string): RenderContext => ({ ...ctx, scope: { kind: "run", runId } });
+  // Links inside a section (member names, finding bodies, idea anchors) belong to that horde; a
+  // reference to a carried id the horde does not own resolves to the project page that holds it (#187).
+  const sectionCtx = (section: SwarmLedgerVm<T>["sections"][number]): RenderContext => ({
+    ...ctx,
+    scope: { kind: "run", runId: section.runId },
+    resolveRef: (token) => (section.ownRefs.has(token) ? "own" : vm.projectRefs.has(token) ? "project" : undefined),
+  });
   const inner =
     vm.sections.length === 0
       ? "<p>this swarm has no hordes</p>"
@@ -924,7 +945,7 @@ function swarmLedgerPage<T>(
         vm.sections
           .map((section) =>
             `<h2>${e(section.label)} &mdash; ${link(pageHref(runHref(section.runId), ctx.pageKind), section.runId)}</h2>` +
-            body(section.vm, sectionCtx(section.runId)))
+            body(section.vm, sectionCtx(section)))
           .join("");
   return page(kind, crumbs, inner, ctx);
 }
