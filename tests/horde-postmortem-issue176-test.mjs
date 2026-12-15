@@ -1,6 +1,7 @@
 // Regression for issue #176: claiming a resource whose note names a listening port without a
 // cleanup command returns a receipt that asks for one, so the server is torn down at finalize. A
-// claim with a cleanup, or with no port in its note, carries no such note.
+// claim with a cleanup, or with no port in its note, carries no such note. A later claim whose note
+// names a port another resource already owns is pointed at that owner to reuse or reclaim.
 import assert from "node:assert/strict";
 import * as fs from "node:fs";
 import * as path from "node:path";
@@ -32,6 +33,13 @@ assert.match(await claim({ name: "cdp lab", note: "driver launches headless Chro
 assert.match(await claim({ name: "v6 lab", note: "listens on [::1]:8080" }), ASKS, "bracketed IPv6 host");
 assert.doesNotMatch(await claim({ name: "torn lab", note: "Server on 127.0.0.1:8992", cleanup: "docker rm -f torn-lab" }), ASKS, "a cleanup is registered");
 assert.doesNotMatch(await claim({ name: "corpus", note: "40 cases at artifacts/cases.json, built 12:30" }), ASKS, "no port in the note");
+
+// A later claim naming a port an existing resource already owns is pointed at that owner. The
+// "cdp lab" above (R2) names port 9561.
+const collide = await claim({ name: "second cdp lab", note: "also on port 9561, fresh browser" });
+assert.match(collide, /R2 \(member-1\) already names port 9561; reuse or reclaim it/, "names the port's existing owner");
+const fresh = await claim({ name: "unique lab", note: "server on port 7777" });
+assert.doesNotMatch(fresh, /already names port/, "a port no one else owns raises no collision note");
 
 fs.rmSync(cwd, { recursive: true, force: true });
 console.log("PASS: issue 176 port-binding resource without cleanup is asked for one");

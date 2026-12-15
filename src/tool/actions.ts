@@ -455,6 +455,12 @@ async function claimAction(ctx: ActionContext): Promise<ActionResult> {
   return { text: `Claimed #${idea.id}: ${idea.text}${warning}${reproducedOverlap(ctx, idea)}`, id: idea.id };
 }
 
+/** The port a resource note names, if any, as a bare number so two notes can be compared. */
+function notedPort(note: string | undefined): string | undefined {
+  const match = /(?:\bport\s+|(?:localhost|\d{1,3}(?:\.\d{1,3}){3}|\]):)(\d{2,5})\b/i.exec(note ?? "");
+  return match?.[1];
+}
+
 async function resourceAction(ctx: ActionContext): Promise<ActionResult> {
   const { hordeDir, member, params, runId } = ctx;
   const name = (params.text ?? "").trim() === "" ? params.name : params.text;
@@ -481,12 +487,21 @@ async function resourceAction(ctx: ActionContext): Promise<ActionResult> {
   }
   // A lab that binds a port and registers no teardown keeps listening after the run, and the next
   // run's lab on that port talks to the stale server (#176).
-  const listens = !resource.cleanup && /(?:\bport\s+|(?:localhost|\d{1,3}(?:\.\d{1,3}){3}|\]):)\d{2,5}\b/i.test(resource.note ?? "");
-  const cleanupNote = listens
-    ? ` Note: the note names a listening port but R${resource.id} has no cleanup. Claim it again with cleanup=<command that stops the server> so finalize tears it down.`
+  const port = notedPort(resource.note);
+  const cleanupNote =
+    port && !resource.cleanup
+      ? ` Note: the note names a listening port but R${resource.id} has no cleanup. Claim it again with cleanup=<command that stops the server> so finalize tears it down.`
+      : "";
+  // Another resource already names this port, so a second server here would collide with (or talk
+  // to) that one; point at it to reuse or reclaim instead of binding again (#176).
+  const bound = port
+    ? listResources(hordeDir).find((other) => other.id !== resource.id && notedPort(other.note) === port)
+    : undefined;
+  const boundNote = bound
+    ? ` Note: R${bound.id} (${bound.owner}) already names port ${port}; reuse or reclaim it instead of starting a second server.`
     : "";
   return {
-    text: `Claimed resource R${resource.id} "${resource.name}". Other members will reuse it${params.note ? ` (${params.note})` : ""}${cleanupNote}`,
+    text: `Claimed resource R${resource.id} "${resource.name}". Other members will reuse it${params.note ? ` (${params.note})` : ""}${cleanupNote}${boundNote}`,
     id: resource.id,
   };
 }
