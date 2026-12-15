@@ -70,7 +70,8 @@ function dependencyProblem(rc: ReportContext, dependency: ArtifactRecord["depend
     return `dependency ${target} unavailable: ${error instanceof Error ? error.message : String(error)}`;
   }
   if (current !== revision) return `dependency ${target} changed`;
-  if (blockers.some((m) => m.target === target && !excused.has(m.id))) return `dependency ${target} disputed`;
+  const open = blockers.filter((m) => m.target === target && !excused.has(m.id));
+  if (open.length) return `dependency ${target} has open blocking ${open.map((m) => m.id).join(", ")}`;
   const latest = new Map(state.reviews.filter((r) => r.target === target && r.revision === revision).map((r) => [r.actor, r]));
   if ([...latest.values()].some((r) => r.verdict === "refutes")) return `dependency ${target} refuted`;
   const parent = state.artifacts.find((a) => a.id === target);
