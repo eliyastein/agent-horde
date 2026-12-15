@@ -479,8 +479,14 @@ async function resourceAction(ctx: ActionContext): Promise<ActionResult> {
       id: resource.id,
     };
   }
+  // A lab that binds a port and registers no teardown keeps listening after the run, and the next
+  // run's lab on that port talks to the stale server (#176).
+  const listens = !resource.cleanup && /(?:\bport\s+|(?:localhost|\d{1,3}(?:\.\d{1,3}){3}|\]):)\d{2,5}\b/i.test(resource.note ?? "");
+  const cleanupNote = listens
+    ? ` Note: the note names a listening port but R${resource.id} has no cleanup. Claim it again with cleanup=<command that stops the server> so finalize tears it down.`
+    : "";
   return {
-    text: `Claimed resource R${resource.id} "${resource.name}". Other members will reuse it${params.note ? ` (${params.note})` : ""}`,
+    text: `Claimed resource R${resource.id} "${resource.name}". Other members will reuse it${params.note ? ` (${params.note})` : ""}${cleanupNote}`,
     id: resource.id,
   };
 }
