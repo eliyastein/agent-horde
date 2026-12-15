@@ -11,6 +11,8 @@ export interface BuildInfo {
   commit?: string | undefined;
   /** The project's web repository, for linking the commit. */
   repository?: string | undefined;
+  /** The project's homepage, for linking the name in the footer. */
+  homepage?: string | undefined;
 }
 
 const GIT_TIMEOUT_MS = 2_000;
@@ -25,6 +27,10 @@ function repositoryUrl(raw: unknown): string | undefined {
   if (typeof url !== "string") return undefined;
   const web = url.replace(/^git\+/, "").replace(/\.git$/, "");
   return web.startsWith("https://") ? web : undefined;
+}
+
+function homepageUrl(raw: unknown): string | undefined {
+  return typeof raw === "string" && raw.startsWith("https://") ? raw : undefined;
 }
 
 /** The commit of the checkout rooted at `root`, or undefined when `root` is not itself a checkout (no parent repo is consulted). */
@@ -46,14 +52,14 @@ function describeCommit(root: string): string | undefined {
 /** Reads the package at `root`; throws when its package.json is missing or malformed. */
 export function readBuildInfo(root: string): BuildInfo {
   const file = path.join(root, "package.json");
-  let pkg: { name?: unknown; version?: unknown; repository?: unknown };
+  let pkg: { name?: unknown; version?: unknown; repository?: unknown; homepage?: unknown };
   try {
     pkg = JSON.parse(fs.readFileSync(file, "utf8")) as typeof pkg;
   } catch (error) {
     throw new Error(`cannot read ${file}: ${error instanceof Error ? error.message : String(error)}; reinstall agent-horde`);
   }
   if (typeof pkg.name !== "string" || typeof pkg.version !== "string") throw new Error(`${file} has no name or version; reinstall agent-horde`);
-  return { name: pkg.name, version: pkg.version, commit: describeCommit(root), repository: repositoryUrl(pkg.repository) };
+  return { name: pkg.name, version: pkg.version, commit: describeCommit(root), repository: repositoryUrl(pkg.repository), homepage: homepageUrl(pkg.homepage) };
 }
 
 let cached: BuildInfo | undefined;

@@ -390,9 +390,10 @@ function nativeDetails(body: string): string {
 
 /** Which agent-horde produced the page: the package version and, from a checkout, the commit. */
 function footer(): string {
-  const { name, version, commit, repository } = buildInfo();
+  const { name, version, commit, repository, homepage } = buildInfo();
   const at = commit ? ` at ${repository ? link(`${repository}/commit/${commit.replace(/-dirty$/, "")}`, commit) : e(commit)}` : "";
-  return `<footer>${e(name)} ${e(version)}${at}</footer>`;
+  const named = homepage ? link(homepage, name) : e(name);
+  return `<footer>${named} ${e(version)}${at}</footer>`;
 }
 
 export function page(title: string, crumbs: Crumb[], body: string, ctx: RenderContext, head = ""): string {
