@@ -20,6 +20,9 @@ Notable changes to agent-horde. The format follows Keep a Changelog; versions fo
 - The `deltaOf`/`supersedes` out-of-run error names the carried-corpus case, telling the member to
   cite a finding carried from an earlier run or the project corpus in the finding text rather than
   the link field (#192).
+- TASK.md states the caps a wind-down repair attempt runs under (token and time floor, turn cap),
+  so a run with `Budget: none` no longer reads as uncapped when a repair is stopped at its
+  allowance (#173).
 
 ### Fixed
 

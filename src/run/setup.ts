@@ -13,6 +13,7 @@ import { claimIdea, listIdeas, seedPlan } from "../ledger/ideas.js";
 import { newMemberState } from "../member.js";
 import type { SiblingHorde } from "../member.js";
 import { VERIFIER_ROLE, memberSystemPrompt, taskMarkdown } from "../prompt.js";
+import { repairFloors, repairTurnCap } from "./repair.js";
 import type { HordeRun } from "./types.js";
 
 /** Where one horde of a swarm runs and what it was given. */
@@ -97,6 +98,7 @@ export function createRun(
     taskMarkdown({
       id, prompt, count, model, thinkingLevel: ctx.thinkingLevel, startedAt, verifier, untilStop: parsed.untilStop,
       budget: parsed.budget, contextCap: parsed.contextCap, swarm,
+      repairCaps: { ...repairFloors(), turns: repairTurnCap() },
     }),
     "utf-8",
   );

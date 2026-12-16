@@ -262,6 +262,11 @@ export function repairFloors(): RepairFloors {
   };
 }
 
+/** Turns one repair attempt may take before it is stopped. */
+export function repairTurnCap(): number {
+  return Math.max(1, envNumber("PI_HORDE_REPAIR_TURNS", 40));
+}
+
 /** Demand units a default budget funds at the floor; the overrides name flat totals instead. */
 const FUNDED_UNITS = 6;
 
@@ -286,7 +291,7 @@ export function repairBudget(demands: number[], floors: RepairFloors, rounds: nu
   return {
     tokens: Math.max(0, envNumber("PI_HORDE_REPAIR_TOKENS", floors.tokens * funded)),
     ms: Math.max(0, envNumber("PI_HORDE_REPAIR_MS", floors.ms * funded)),
-    turns: Math.max(1, envNumber("PI_HORDE_REPAIR_TURNS", 40)),
+    turns: repairTurnCap(),
     queued: demands.length,
   };
 }

@@ -71,6 +71,15 @@ assert.deepEqual(prompt.parseTaskMarkdown(task), {
 });
 assert.deepEqual(prompt.parseTaskMarkdown(""), { prompt: "" });
 assert.match(task, /^Context cap: none$/m);
+assert.doesNotMatch(task, /^Repair caps:/m, "no repair line when the caller names no caps");
+const repairTask = prompt.taskMarkdown({ id: "R3", prompt: "p", count: 2, startedAt: 0, repairCaps: { tokens: 40000, ms: 60000, turns: 40 } });
+assert.match(repairTask, /^Budget: none$/m);
+assert.match(
+  repairTask,
+  /^Repair caps: each wind-down repair attempt gets at least 40000 input\+output tokens and 60s, at most 40 turns, and is stopped at its allowance$/m,
+  "an unbudgeted run still states the caps a repair is stopped at (#173)",
+);
+assert.equal(prompt.parseTaskMarkdown(repairTask).prompt, "p", "the extra header line does not leak into the prompt");
 const cappedTask = prompt.taskMarkdown({ id: "R2", prompt: "p", count: 2, startedAt: 0, budget: 3, contextCap: 100000 });
 assert.match(cappedTask, /^Context cap: 100000 tokens \(members compact their context once it passes this size\)$/m);
 assert.equal(prompt.parseTaskMarkdown(cappedTask).budget, 3);
