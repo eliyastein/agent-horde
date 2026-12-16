@@ -24,6 +24,9 @@ Notable changes to agent-horde. The format follows Keep a Changelog; versions fo
   is republished: its citations move to the current revisions under a new proposal revision and it
   stays pending, so it is re-validated against current evidence. A superseded cited finding still
   withdraws the proposal (#151 item 4, #153).
+- TASK.md states the caps a wind-down repair attempt runs under (token and time floor, turn cap),
+  so a run with `Budget: none` no longer reads as uncapped when a repair is stopped at its
+  allowance (#173).
 
 ### Fixed
 
