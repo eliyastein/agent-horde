@@ -193,7 +193,18 @@ async function closeConfirmedBookkeeping(phase: RepairPhase): Promise<number> {
 export function reserveRevalidationFloors(next: PeerMessage[], pending: PeerMessage[][]): number {
   if (isRevalidation(next)) return 0;
   const reval = pending.find((queue) => isRevalidation(queue));
-  return reval ? repairDemand(reval) : 0;
+  return reval ? revalidationUnits(reval) : 0;
+}
+
+/**
+ * The critical path inside a re-validator's queue: each answer thread plus one review or reattest
+ * it leads to. The rest of that queue is ordinary repair work paid from its share. Sizing the
+ * obligation by the whole queue let one five-unit re-validator claim 200k of a 320k budget and
+ * reserved 160k for the next, so the owner of a blocked artifact was skipped (#173).
+ */
+export function revalidationUnits(queue: PeerMessage[]): number {
+  const answers = queue.filter((m) => m.target === "answer").length;
+  return Math.min(repairDemand(queue), answers + 1);
 }
 
 /**
@@ -205,7 +216,7 @@ export function reserveRevalidationFloors(next: PeerMessage[], pending: PeerMess
  */
 export function repairTarget(queue: PeerMessage[], share: number, remaining: number, floor: number, units: number): number {
   if (!isRevalidation(queue)) return share;
-  return Math.max(share, Math.min(remaining, floor * units));
+  return Math.max(share, Math.min(remaining, floor * Math.min(units, revalidationUnits(queue))));
 }
 
 /** The reservation a share is cut from: every pending unit plus up to two correction/recheck turns. */

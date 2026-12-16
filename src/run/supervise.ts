@@ -405,7 +405,17 @@ async function superviseSessions(launch: RunLaunch, member: MemberState, first: 
 }
 
 /**
- * A running member that has not written a ledger for STALL_MS is drifting or
+ * The last moment a member showed it was alive: a ledger write (its heartbeat) or any streamed
+ * session event (a tool call, an assistant message). A member probing through the shell for
+ * minutes writes no ledger but keeps streaming events, so it is working, not stalled; only a member
+ * with neither for STALL_MS is drifting or hung (#159).
+ */
+export function memberLiveness(heartbeat: number | undefined, lastActivityAt: number | undefined, startedAt: number): number {
+  return Math.max(heartbeat ?? startedAt, lastActivityAt ?? 0);
+}
+
+/**
+ * A running member with no ledger write and no streamed session event for STALL_MS is drifting or
  * hung. Mark it and kill it; the supervise loop turns the kill into a reset.
  */
 function checkStalls(run: HordeRun): void {
@@ -414,10 +424,10 @@ function checkStalls(run: HordeRun): void {
   for (const member of run.members) {
     if (member.status !== "running" || member.paused || member.resetPending) continue;
     if ((member.resets ?? 0) >= RESET_CAP) continue;
-    const last = readHeartbeat(run.runDir, member.name) ?? member.startedAt;
+    const last = memberLiveness(readHeartbeat(run.runDir, member.name), member.lastActivityAt, member.startedAt);
     if (now - last <= STALL_MS) continue;
     const minutes = Math.round((now - last) / 60_000);
-    member.resetPending = `stalled: no ledger write for ${minutes}m`;
+    member.resetPending = `stalled: no activity for ${minutes}m`;
     hardStopMembers(run, [member.name]);
   }
 }

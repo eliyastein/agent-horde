@@ -250,8 +250,9 @@ const ctxStub = { ui: { notify: () => {} }, hasUI: false };
   assert.match(fs.readFileSync(path.join(runDir, "ANSWER.md"), "utf8"), new RegExp(`Status: re-opened: contest blockers #${a.id}, #${b.id} closed; awaiting validation`));
   solved.checkSolved(run, ctxStub);
   assert.equal(run.solved?.revision, reopened.revision, "the parent adopts the reopened proposal under its new revision");
-  await act(runId, "member-3", { action: "confirm-solved", text: "fourteen it is", revision: reopened.revision });
-  assert.equal(signals.readSolvedState(runDir).confirm.member, "member-3");
+  // member-2 validates: it authored the superseded F4, not the cited F5, so it is independent of the answer (#144).
+  await act(runId, "member-2", { action: "confirm-solved", text: "fourteen it is", revision: reopened.revision });
+  assert.equal(signals.readSolvedState(runDir).confirm.member, "member-2");
 
   // A contested proposal whose cited finding changed while its blockers closed is not reopened.
   const c = (await ideas.addIdea(hordeDir, "member-4", "check the colophon page count")).idea;

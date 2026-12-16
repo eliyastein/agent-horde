@@ -2,14 +2,15 @@ import { postBoard } from "../ledger/board.js";
 import { assertClaim, confirmClaim, contestClaim, listClaims, retractClaim, supersedeClaim } from "../ledger/claims.js";
 import type { ClaimEntry } from "../ledger/claims.js";
 import { listConcerns } from "../ledger/concerns.js";
-import { addFact, factUnsettled, listFacts, unsettledFactCitations } from "../ledger/facts.js";
+import { addFact, factUnsettled, listFacts, retractedFactCitations, retractFact, supersededFactCitations, unsettledFactCitations } from "../ledger/facts.js";
 import type { FactEntry } from "../ledger/facts.js";
 import * as path from "node:path";
 import { CLUSTER_THRESHOLD } from "../ledger/clusters.js";
 import { collaborationState, openMessages } from "../ledger/collaboration.js";
 import {
-  addFinding, amendFinding, answerCitations, answerStaleFor, findingReviewState, findingRevision, findingsHighWater,
-  findingSummaries, listFindingsForRun, pendingReviewsForMember, verifyFinding,
+  addFinding, amendFinding, answerArtifactsLackingReview, answerCitations, answerConflictedMembers, answerStaleFor,
+  findingReviewState, findingRevision, findingsAwaitingReview, findingsHighWater, findingSummaries, listFindingsForRun,
+  verifyFinding,
 } from "../ledger/findings.js";
 import { textOverlap } from "../ledger/text-match.js";
 import { addIdea, claimIdea, dropIdea, finishIdea, listIdeas, ruleOutIdea, ruleOutUnchecked } from "../ledger/ideas.js";
@@ -299,12 +300,23 @@ async function amendAction(ctx: ActionContext): Promise<ActionResult> {
 }
 
 async function factAction({ hordeDir, member, params }: ActionContext): Promise<ActionResult> {
+  if (params.retracts !== undefined) {
+    const retracted = await retractFact(hordeDir, member, params.retracts);
+    return {
+      text: `Retracted fact T${retracted.id}: ${retracted.text}. It is no longer current ground; file a fresh fact if a corrected value is warranted.`,
+      id: retracted.id,
+    };
+  }
   const { fact, duplicateOf, corroborationFull } = await addFact(
     hordeDir,
     member,
     params.text,
     params.deltaOf,
+    params.supersedes,
   );
+  if (fact.supersedes !== undefined) {
+    return { text: `Recorded fact T${fact.id}, superseding T${fact.supersedes}: ${fact.text}. T${fact.supersedes} is no longer current ground.`, id: fact.id };
+  }
   if (duplicateOf) {
     return {
       text: corroborationFull
@@ -323,6 +335,8 @@ async function factAction({ hordeDir, member, params }: ActionContext): Promise<
 
 function factLines(hordeDir: string): string[] {
   const status = (fact: FactEntry): string => {
+    if (fact.retractedBy !== undefined) return ` [retracted by ${fact.retractedBy}; not current ground]`;
+    if (fact.supersededBy !== undefined) return ` [superseded by T${fact.supersededBy}; not current ground]`;
     if (!fact.provisionalOn) return "";
     return factUnsettled(hordeDir, fact) ? ` [provisional: ${fact.provisionalOn} open]` : ` [was provisional on ${fact.provisionalOn}, now closed]`;
   };
@@ -337,6 +351,10 @@ function factsAction({ hordeDir, siblings }: ActionContext): ActionResult {
 
 /** An answer that quotes a provisional fact as settled asserts what an open idea is still auditing. */
 function unsettledAnswerFacts(ctx: ActionContext, text: string): string | undefined {
+  const retracted = retractedFactCitations(ctx.hordeDir, text);
+  if (retracted.length) return `quotes retracted ${retracted.join(", ")}`;
+  const superseded = supersededFactCitations(ctx.hordeDir, text);
+  if (superseded.length) return `quotes superseded ${superseded.join(", ")}`;
   const unsettled = unsettledFactCitations(ctx.hordeDir, text);
   return unsettled.length ? `quotes provisional ${unsettled.join(", ")}` : undefined;
 }
@@ -404,7 +422,7 @@ async function ideaAction({ hordeDir, member, params }: ActionContext): Promise<
  */
 function checkVerifierClaim(ctx: ActionContext): void {
   if (!ctx.runId || !isVerifierRole(ctx.role)) return;
-  const findings = pendingReviewsForMember(ctx.hordeDir, ctx.runId, ctx.member).map((f) => `F${f.id}`);
+  const findings = findingsAwaitingReview(ctx.hordeDir, ctx.runId).filter((f) => f.author !== ctx.member).map((f) => `F${f.id}`);
   const assigned = openMessages(collaborationState(ctx.hordeDir, ctx.runId))
     .filter((m) => m.to === ctx.member && m.kind === "review-request" && /^A\d+$/.test(m.target) && m.state !== "responded")
     .map((m) => m.target);
@@ -447,6 +465,12 @@ async function claimAction(ctx: ActionContext): Promise<ActionResult> {
   return { text: `Claimed #${idea.id}: ${idea.text}${warning}${reproducedOverlap(ctx, idea)}`, id: idea.id };
 }
 
+/** The port a resource note names, if any, as a bare number so two notes can be compared. */
+function notedPort(note: string | undefined): string | undefined {
+  const match = /(?:\bport\s+|(?:localhost|\d{1,3}(?:\.\d{1,3}){3}|\]):)(\d{2,5})\b/i.exec(note ?? "");
+  return match?.[1];
+}
+
 async function resourceAction(ctx: ActionContext): Promise<ActionResult> {
   const { hordeDir, member, params, runId } = ctx;
   const name = (params.text ?? "").trim() === "" ? params.name : params.text;
@@ -471,8 +495,23 @@ async function resourceAction(ctx: ActionContext): Promise<ActionResult> {
       id: resource.id,
     };
   }
+  // A lab that binds a port and registers no teardown keeps listening after the run, and the next
+  // run's lab on that port talks to the stale server (#176).
+  const port = notedPort(resource.note);
+  const cleanupNote =
+    port && !resource.cleanup
+      ? ` Note: the note names a listening port but R${resource.id} has no cleanup. Claim it again with cleanup=<command that stops the server> so finalize tears it down.`
+      : "";
+  // Another resource already names this port, so a second server here would collide with (or talk
+  // to) that one; point at it to reuse or reclaim instead of binding again (#176).
+  const bound = port
+    ? listResources(hordeDir).find((other) => other.id !== resource.id && notedPort(other.note) === port)
+    : undefined;
+  const boundNote = bound
+    ? ` Note: R${bound.id} (${bound.owner}) already names port ${port}; reuse or reclaim it instead of starting a second server.`
+    : "";
   return {
-    text: `Claimed resource R${resource.id} "${resource.name}". Other members will reuse it${params.note ? ` (${params.note})` : ""}`,
+    text: `Claimed resource R${resource.id} "${resource.name}". Other members will reuse it${params.note ? ` (${params.note})` : ""}${cleanupNote}${boundNote}`,
     id: resource.id,
   };
 }
@@ -532,6 +571,33 @@ async function solvedAction(ctx: ActionContext): Promise<ActionResult> {
   };
 }
 
+/**
+ * confirm-solved is only independent validation if the confirmer has no stake in the answer's
+ * content and an unconflicted member has reviewed each artifact it rests on at that artifact's
+ * current revision. A confirmer who owns a cited artifact or authored a cited finding is refused, as
+ * is a confirmation of an answer whose named artifact only its own owner or the answer's authors have
+ * seen. Both are gating refusals: the proposer gets an unconflicted confirmer, or the artifact gets
+ * an independent review, and the answer is validated afresh (#144).
+ */
+function confirmSolvedIndependence(ctx: ActionContext, runId: string, proposal: { member: string; text: string }): void {
+  const conflicted = answerConflictedMembers(ctx.hordeDir, runId, proposal.text);
+  const mine = conflicted.get(ctx.member);
+  if (mine && ctx.member !== proposal.member) {
+    throw new Error(
+      `horde: you cannot validate this answer independently; it rests on your own ${mine.join(", ")}. ` +
+        "An unconflicted member - one who neither owns a cited artifact nor authored a cited finding - must confirm it.",
+    );
+  }
+  const exclude = new Set<string>([proposal.member, ...conflicted.keys()]);
+  const unreviewed = answerArtifactsLackingReview(ctx.hordeDir, runId, proposal.text, exclude);
+  if (unreviewed.length) {
+    throw new Error(
+      `horde: the answer names ${unreviewed.join(", ")}, which no unconflicted member has reviewed at the current revision; ` +
+        "an independent current-revision review of each cited artifact is required before the answer is validated.",
+    );
+  }
+}
+
 async function confirmSolvedAction(ctx: ActionContext): Promise<ActionResult> {
   const runId = requireRun(ctx);
   const proposal = readSolved(path.join(ctx.hordeDir, "runs", runId));
@@ -548,6 +614,7 @@ async function confirmSolvedAction(ctx: ActionContext): Promise<ActionResult> {
   }
   const unsettled = proposal ? unsettledAnswerFacts(ctx, proposal.text) : undefined;
   if (unsettled) throw new Error(`horde: the pending answer ${unsettled}; close the idea or resolve the claim before validating it`);
+  if (proposal) confirmSolvedIndependence(ctx, runId, proposal);
   const answer = await confirmSolved(ctx.hordeDir, runId, ctx.member, ctx.params.text, ctx.params.revision);
   if (!answer.ok) throw new Error(`horde: ${answer.reason}`);
   if (answer.reason !== "validated") {

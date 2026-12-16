@@ -1212,14 +1212,36 @@ export function swarmHordes(src: DashboardSource, swarmId: string): SwarmHorde[]
   return runIds.map((runId) => ({ label: `h${swarmOfRun(runId)?.horde ?? "?"}`, runId }));
 }
 
+/** The F#/T#/C#/R# ids a ledger directory owns, so a reference can be resolved to the page that holds it. */
+export function ledgerRefTokens(dir: string): Set<string> {
+  const refs = new Set<string>();
+  const findingsPath = hordePaths(dir).findings;
+  const findings = fs.existsSync(findingsPath) ? parseFindings(fs.readFileSync(findingsPath, "utf-8")) : [];
+  for (const finding of findings) refs.add(`F${finding.id}`);
+  for (const fact of listFacts(dir)) refs.add(`T${fact.id}`);
+  for (const claim of listClaims(dir)) refs.add(`C${claim.id}`);
+  for (const resource of listResources(dir)) refs.add(`R${resource.id}`);
+  return refs;
+}
+
 /** A ledger page aggregated across a swarm: one section per horde, each the normal per-horde view. */
 export interface SwarmLedgerVm<T> {
   swarmId: string;
-  sections: Array<SwarmHorde & { vm: T }>;
+  /**
+   * The ledger ids the project corpus owns, and per section the ids the horde owns. A reference in a
+   * horde's ledger to a carried id the horde does not own belongs to the project page, not the horde's
+   * (whose page would show a blank anchor), so each scope links where its id actually lives (#187).
+   */
+  projectRefs: ReadonlySet<string>;
+  sections: Array<SwarmHorde & { vm: T; ownRefs: ReadonlySet<string> }>;
 }
 
 function swarmSections<T>(src: DashboardSource, swarmId: string, perHorde: (runId: string) => T): SwarmLedgerVm<T> {
-  return { swarmId, sections: swarmHordes(src, swarmId).map((l) => ({ ...l, vm: perHorde(l.runId) })) };
+  return {
+    swarmId,
+    projectRefs: ledgerRefTokens(src.hordeDir),
+    sections: swarmHordes(src, swarmId).map((l) => ({ ...l, vm: perHorde(l.runId), ownRefs: ledgerRefTokens(ledgerDir(src, l.runId)) })),
+  };
 }
 
 /** Each horde's collaboration state on one page; the event audit stays on the horde's own page. */

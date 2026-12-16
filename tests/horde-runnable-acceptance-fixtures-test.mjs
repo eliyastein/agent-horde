@@ -126,7 +126,7 @@ const fileFinding = async (runId, author, text) =>
   await dispute(runId, "member-4", base.id, base.hash);
   assert.ok(!accepted(runId).includes(dependent.id), "a disputed dependency drops acceptance");
   assert.ok(
-    issuesFor(runId).some((i) => i.startsWith(`${dependent.id}@${dependent.hash}`) && i.includes(`dependency ${base.id} disputed`)),
+    issuesFor(runId).some((i) => i.startsWith(`${dependent.id}@${dependent.hash}`) && i.includes(`dependency ${base.id} has open blocking Q`)),
     "the issue names the disputed dependency",
   );
 }

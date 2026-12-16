@@ -8,6 +8,8 @@ import { findingReviewState, findingRevision, listFindingsForRun } from "./ledge
 import { listIdeas } from "./ledger/ideas.js";
 import { LEDGER_NAMES, writeFileAtomic } from "./ledger/files.js";
 import { currentTarget, hashText, targetInfo } from "./tool/collaboration-target.js";
+import { missingResourcePaths } from "./citation-paths.js";
+import { recordEvent } from "./ledger/events.js";
 
 export interface CollaborationReport {
   runId: string;
@@ -68,7 +70,8 @@ function dependencyProblem(rc: ReportContext, dependency: ArtifactRecord["depend
     return `dependency ${target} unavailable: ${error instanceof Error ? error.message : String(error)}`;
   }
   if (current !== revision) return `dependency ${target} changed`;
-  if (blockers.some((m) => m.target === target && !excused.has(m.id))) return `dependency ${target} disputed`;
+  const open = blockers.filter((m) => m.target === target && !excused.has(m.id));
+  if (open.length) return `dependency ${target} has open blocking ${open.map((m) => m.id).join(", ")}`;
   const latest = new Map(state.reviews.filter((r) => r.target === target && r.revision === revision).map((r) => [r.actor, r]));
   if ([...latest.values()].some((r) => r.verdict === "refutes")) return `dependency ${target} refuted`;
   const parent = state.artifacts.find((a) => a.id === target);
@@ -209,6 +212,64 @@ function collaborationMarkdown(report: CollaborationReport, findingRevisions: Ma
   ].join("\n");
 }
 
+/** The run's verifier from TASK.md, so freeze can hold the verifier's own findings to a peer check. */
+function runVerifier(hordeDir: string, runId: string): string | undefined {
+  const task = path.join(hordeDir, "runs", runId, "TASK.md");
+  if (!fs.existsSync(task)) return undefined;
+  return /^Verifier: (member-\d+)/m.exec(fs.readFileSync(task, "utf8"))?.[1];
+}
+
+interface CoverageCounts {
+  full: number;
+  limited: number;
+  unreviewed: number;
+  disputed: number;
+  legacy: number;
+  superseded: number;
+}
+
+/** Review-coverage totals by status, so a surface reports full / limited / unreviewed as distinct numbers rather than one tally (#164). */
+function coverageCounts(checks: { status: string }[]): CoverageCounts {
+  const of = (status: string): number => checks.filter((c) => c.status === status).length;
+  return { full: of("full"), limited: of("limited"), unreviewed: of("unreviewed"), disputed: of("disputed"), legacy: of("legacy"), superseded: of("superseded") };
+}
+
+/** One acceptance-header line stating the coverage split, so 0 full-scope cannot read as settled. */
+function coverageLine(c: CoverageCounts, total: number): string {
+  return `Finding review coverage: ${c.full} full-scope, ${c.limited} limited/inconclusive, ${c.unreviewed} unreviewed, ${c.disputed} disputed, ${c.legacy} legacy-only, ${c.superseded} superseded (of ${total})`;
+}
+
+/** The current revision of a blocking message's target (an F# finding or an A# artifact), if known. */
+function blockerTargetRevision(state: CollaborationState, findings: ReturnType<typeof listFindingsForRun>, target: string): string | undefined {
+  const finding = findings.find((f) => `F${f.id}` === target);
+  if (finding) return findingRevision(finding);
+  return state.artifacts.find((a) => a.id === target)?.hash;
+}
+
+/**
+ * At wind-down a blocking challenge whose target was revised after the challenge was raised is
+ * auto-resolved: the owner already published the change the challenge asked for, so the challenge
+ * stops reading as a live dispute instead of holding acceptance on a fix that was made. A challenge
+ * whose target is unchanged is left open, because at this layer it cannot be told apart from a real
+ * unaddressed dispute; a genuine refutation also still marks its target disputed through review
+ * coverage, independent of this (#149). Call this once, at finalize, before the acceptance freeze.
+ */
+export async function clearOrphanedBlockers(hordeDir: string, runId: string): Promise<number> {
+  const state = collaborationState(hordeDir, runId);
+  const findings = listFindingsForRun(hordeDir, runId);
+  const clearances: Array<{ id: string; text: string; refs: string[] }> = [];
+  for (const m of state.messages) {
+    if (!m.blocking || m.state === "resolved") continue;
+    const current = blockerTargetRevision(state, findings, m.target);
+    if (m.revision !== undefined && current !== undefined && current !== m.revision) {
+      clearances.push({ id: m.id, refs: [], text: `auto-resolved at wind-down: ${m.target} was revised to @${current.slice(0, 12)} after the ${m.kind} was raised, so the requested change is taken as made` });
+    }
+  }
+  if (clearances.length === 0) return 0;
+  await recordEvent({ hordeDir, runId, actor: "parent" }, "wind-down-clear", { payload: { clearances } });
+  return clearances.length;
+}
+
 /** Freeze all synthesis inputs together after workers/repair sessions have exited. */
 export function freezeAcceptance(hordeDir: string, runId: string, startIdeaId = 0): { status: string; hash: string; issues: string[] } {
   const report = loadCollaborationReport(hordeDir, runId, true);
@@ -216,12 +277,17 @@ export function freezeAcceptance(hordeDir: string, runId: string, startIdeaId = 
   const ideas = listIdeas(hordeDir);
   const issues = [...report.issues];
   for (const idea of ideas.filter((i) => i.id > startIdeaId && [" ", "~"].includes(i.mark))) issues.push(`I${idea.id}: coverage incomplete`);
-  const findingReviews = findings.map((f) => ({ target: `F${f.id}`, ...findingReviewState(f, report.state.reviews, report.state.messages) }));
+  const verifier = runVerifier(hordeDir, runId);
+  const findingReviews = findings.map((f) => ({ target: `F${f.id}`, author: f.author, ...findingReviewState(f, report.state.reviews, report.state.messages) }));
   for (const check of findingReviews) {
-    if (check.status === "unreviewed") issues.push(`${check.target}: no independent review of the current revision`);
+    if (check.status === "unreviewed") issues.push(verifier && check.author === verifier
+      ? `${check.target}: authored by the verifier and has no independent peer review; the verifier's own findings need a peer check before freeze`
+      : `${check.target}: no independent review of the current revision`);
     if (check.status === "limited") issues.push(`${check.target}: independently reviewed with limitations; full claim coverage is not established (see ${check.reviews.map((r) => r.id).join(", ")})`);
     if (check.status === "disputed") issues.push(`${check.target}: current revision has a refuting review`);
   }
+  for (const issue of missingResourcePaths(hordeDir, runId)) issues.push(issue);
+  const coverage = coverageCounts(findingReviews);
   const runDir = path.join(hordeDir, "runs", runId);
   const snapshot = { report, findings, findingReviews, ideas, issues, notes: report.notes, limits: report.limits };
   const hash = hashText(JSON.stringify(snapshot));
@@ -229,10 +295,10 @@ export function freezeAcceptance(hordeDir: string, runId: string, startIdeaId = 
   const status = issues.length ? "incomplete" : "reviewed";
   const findingRevisions = new Map(findings.map((f) => [`F${f.id}`, findingRevision(f)]));
   writeFileAtomic(path.join(runDir, "COLLABORATION.md"), collaborationMarkdown(report, findingRevisions));
-  writeFileAtomic(path.join(runDir, "ACCEPTANCE.json"), JSON.stringify({ ...snapshot, hash, status }, null, 2));
+  writeFileAtomic(path.join(runDir, "ACCEPTANCE.json"), JSON.stringify({ ...snapshot, coverage, hash, status }, null, 2));
   const limitsSection = report.limits.length ? `\n\n## Accepted with limits\n\n${report.limits.map((l) => `- ${l}`).join("\n")}` : "";
   const notesSection = report.notes.length ? `\n\n## Infra notes (not counted against acceptance)\n\n${report.notes.map((n) => `- ${n}`).join("\n")}` : "";
-  writeFileAtomic(path.join(runDir, "ACCEPTANCE.md"), `# Acceptance ${runId}\n\nStatus: ${status}\nSnapshot: ${hash}\nEvent sequence: ${report.sequence}\n\n${issues.map((i) => `- ${i}`).join("\n")}${limitsSection}${notesSection}\n`);
+  writeFileAtomic(path.join(runDir, "ACCEPTANCE.md"), `# Acceptance ${runId}\n\nStatus: ${status}\nSnapshot: ${hash}\nEvent sequence: ${report.sequence}\n${coverageLine(coverage, findings.length)}\n\n${issues.map((i) => `- ${i}`).join("\n")}${limitsSection}${notesSection}\n`);
   const dir = path.join(runDir, "snapshot");
   fs.mkdirSync(dir, { recursive: true });
   for (const name of LEDGER_NAMES) {

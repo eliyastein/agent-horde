@@ -73,10 +73,11 @@ const openIdea = async (owner, text) => {
 
   // A finding filed after the proposal does not block validation or withdraw the answer.
   const f3 = await fileFinding(runId, "member-4", "The allow-list verdict ignores the deny rule\nread from the source");
-  await act(runId, "member-2", { action: "confirm-solved", text: "agreed" });
+  // member-4 validates: it authored neither cited finding, so it is independent of the answer (#144).
+  await act(runId, "member-4", { action: "confirm-solved", text: "agreed" });
   solved.checkSolved(run, ctxStub);
   assert.equal(run.solved?.member, "member-1", "the proposal stands though a later finding is unnamed");
-  assert.equal(run.solvedValidatedBy, "member-2", "and its confirmation carries over");
+  assert.equal(run.solvedValidatedBy, "member-4", "and its confirmation carries over");
   assert.match(
     boardText(),
     new RegExp(`SOLVED proposal by member-1 stands; F${f3.id} was filed after it`),

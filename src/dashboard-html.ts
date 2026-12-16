@@ -63,6 +63,13 @@ export interface RenderContext {
   origin?: string | undefined;
   /** Rendering for the static export: no refresh, no export control, native disclosure. */
   export?: boolean | undefined;
+  /**
+   * For a scope whose ledgers may cite a carried project corpus (a swarm horde): where a ledger ref
+   * token (`F42`, `T16`, ...) is anchored - the scope's own page, the project page, or nowhere when no
+   * reachable ledger owns it. Lets a carried reference reach the project page that holds it rather than
+   * the horde's blank anchor (#187).
+   */
+  resolveRef?: ((token: string) => "own" | "project" | undefined) | undefined;
 }
 
 interface Crumb {
@@ -127,6 +134,9 @@ const ENTITY_PAGE: Record<string, PageKind> = {
 
 const ENTITY_RE = /\b([FVQATCR])(\d+)\b|(?<![\w#])#(\d+)\b|\b(member-\d+)\b/g;
 
+/** Ledger ids that can be carried from the project corpus, so a reference resolves by ownership. */
+const CARRIED_PREFIX = new Set(["F", "T", "C", "R"]);
+
 /**
  * The in-dashboard href for a matched ledger reference, or undefined when it has no anchor to reach.
  * `ownRun` is the run the surrounding entry belongs to: a reference resolves to that run's pages, so
@@ -139,7 +149,17 @@ function entityHref(match: RegExpExecArray, ctx: RenderContext, ownRun: string |
   if (member !== undefined) return runId ? memberHref(runId, member) : undefined;
   if (idea !== undefined) return `${pageHref(base, "ideas")}#idea-${idea}`;
   const page = prefix ? ENTITY_PAGE[prefix] : undefined;
-  return page ? `${pageHref(base, page)}#${prefix}${num}` : undefined;
+  if (!page) return undefined;
+  // A carried reference (F/T/C/R) resolves to the ledger that owns the id -- the posting run or scope
+  // when it owns the id, else the project corpus -- not whichever run posted it; an id no reachable
+  // ledger owns is left unlinked. Run-local references (V/Q/A) always resolve to the posting run.
+  if (ctx.resolveRef && prefix !== undefined && CARRIED_PREFIX.has(prefix)) {
+    const where = ctx.resolveRef(`${prefix}${num}`);
+    if (where === undefined) return undefined;
+    const refBase = where === "project" ? scopeBase(undefined) : base;
+    return `${pageHref(refBase, page)}#${prefix}${num}`;
+  }
+  return `${pageHref(base, page)}#${prefix}${num}`;
 }
 
 /**
@@ -390,9 +410,10 @@ function nativeDetails(body: string): string {
 
 /** Which agent-horde produced the page: the package version and, from a checkout, the commit. */
 function footer(): string {
-  const { name, version, commit, repository } = buildInfo();
+  const { name, version, commit, repository, homepage } = buildInfo();
   const at = commit ? ` at ${repository ? link(`${repository}/commit/${commit.replace(/-dirty$/, "")}`, commit) : e(commit)}` : "";
-  return `<footer>${e(name)} ${e(version)}${at}</footer>`;
+  const named = homepage ? link(homepage, name) : e(name);
+  return `<footer>${named} ${e(version)}${at}</footer>`;
 }
 
 export function page(title: string, crumbs: Crumb[], body: string, ctx: RenderContext, head = ""): string {
@@ -914,8 +935,13 @@ function swarmLedgerPage<T>(
   ctx: RenderContext,
 ): string {
   const crumbs: Crumb[] = [{ text: "runs", href: "/" }, { text: `swarm ${vm.swarmId}`, href: swarmHref(vm.swarmId) }, { text: kind }];
-  // Links inside a section (member names, finding bodies, idea anchors) belong to that horde.
-  const sectionCtx = (runId: string): RenderContext => ({ ...ctx, scope: { kind: "run", runId } });
+  // Links inside a section (member names, finding bodies, idea anchors) belong to that horde; a
+  // reference to a carried id the horde does not own resolves to the project page that holds it (#187).
+  const sectionCtx = (section: SwarmLedgerVm<T>["sections"][number]): RenderContext => ({
+    ...ctx,
+    scope: { kind: "run", runId: section.runId },
+    resolveRef: (token) => (section.ownRefs.has(token) ? "own" : vm.projectRefs.has(token) ? "project" : undefined),
+  });
   const inner =
     vm.sections.length === 0
       ? "<p>this swarm has no hordes</p>"
@@ -923,7 +949,7 @@ function swarmLedgerPage<T>(
         vm.sections
           .map((section) =>
             `<h2>${e(section.label)} &mdash; ${link(pageHref(runHref(section.runId), ctx.pageKind), section.runId)}</h2>` +
-            body(section.vm, sectionCtx(section.runId)))
+            body(section.vm, sectionCtx(section)))
           .join("");
   return page(kind, crumbs, inner, ctx);
 }

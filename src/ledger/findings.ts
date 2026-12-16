@@ -1,6 +1,6 @@
 import * as fs from "node:fs";
 import { createHash } from "node:crypto";
-import { collaborationState } from "./collaboration.js";
+import { collaborationState, hasUncheckedScope, latestArtifactReviews } from "./collaboration.js";
 import type { ArtifactRecord, PeerMessage, ReviewRecord } from "./collaboration.js";
 import { formatClock } from "../format.js";
 import { RUN_HEADING } from "./board.js";
@@ -334,7 +334,14 @@ function readStampedFindings(findingsPath: string): string {
  */
 function outOfRun(all: FindingEntry[], id: number, runId: string, field: string): Error {
   const earlier = all.find((entry) => entry.id === id);
-  if (!earlier) return new Error(`horde: finding F${id} does not exist; ${field} must reference a finding in run ${runId}`);
+  // A carried finding lives in another directory (the project corpus a swarm horde builds on), so it
+  // is absent here rather than present-but-closed; say so instead of "does not exist" (#192).
+  if (!earlier) {
+    return new Error(
+      `horde: finding F${id} is not a finding of run ${runId}; ${field} links findings filed in this run. ` +
+        `If F${id} is carried from an earlier run or the project corpus, name it in this finding's text instead of ${field}`,
+    );
+  }
   return new Error(
     `horde: finding F${id} was filed in earlier run ${earlier.runId} and is closed; ${field} links findings of ` +
       `run ${runId} only. File this as a new finding without ${field} and name F${id} in its text`,
@@ -669,6 +676,41 @@ export function answerCitations(findings: FindingEntry[], text: string, artifact
 }
 
 /**
+ * Members who cannot independently validate an answer because it rests on their own work: the owner
+ * of any artifact the answer names and the author of any live finding it cites. Each maps to the
+ * citations that conflict them, so a refusal can say why. The proposer is gated separately (#144).
+ */
+export function answerConflictedMembers(hordeDir: string, runId: string, text: string): Map<string, string[]> {
+  const conflicted = new Map<string, string[]>();
+  const add = (member: string, ref: string): void => {
+    const refs = conflicted.get(member) ?? [];
+    if (!refs.includes(ref)) refs.push(ref);
+    conflicted.set(member, refs);
+  };
+  for (const finding of listFindingsForRun(hordeDir, runId)) {
+    if (finding.supersededBy === undefined && new RegExp(`\\bF${finding.id}\\b`).test(text)) add(finding.author, `F${finding.id}`);
+  }
+  for (const artifact of collaborationState(hordeDir, runId).artifacts) {
+    if (new RegExp(`\\b${artifact.id}\\b`).test(text)) add(artifact.owner, artifact.id);
+  }
+  return conflicted;
+}
+
+/**
+ * Artifacts an answer names that no member outside `exclude` has reviewed at the current revision.
+ * confirm-solved requires an independent current-revision review of each cited artifact, so an answer
+ * cannot be validated while an artifact it rests on has only been seen by its owner or the answer's
+ * own authors (#144).
+ */
+export function answerArtifactsLackingReview(hordeDir: string, runId: string, text: string, exclude: Set<string>): string[] {
+  const state = collaborationState(hordeDir, runId);
+  return state.artifacts
+    .filter((artifact) => new RegExp(`\\b${artifact.id}\\b`).test(text))
+    .filter((artifact) => !latestArtifactReviews(state, artifact).some((review) => !exclude.has(review.actor)))
+    .map((artifact) => artifact.id);
+}
+
+/**
  * Citations an answer can no longer stand on: findings superseded since it was written, findings
  * amended and artifacts republished since the revisions it pinned. Each ships a stale reading as
  * the result.
@@ -824,7 +866,7 @@ export function findingReviewState(entry: FindingEntry, reviews: ReviewRecord[] 
   let status: FindingReviewState["status"];
   if (entry.supersededBy !== undefined) status = "superseded";
   else if (latest.some((r) => r.verdict === "refutes")) status = "disputed";
-  else if (latest.some((r) => r.verdict === "supports" && !r.unchecked.trim())) status = "full";
+  else if (latest.some((r) => r.verdict === "supports" && !hasUncheckedScope(r.unchecked))) status = "full";
   else if (current.length) status = "limited";
   else status = entry.verifiedBy && !reviews.some((r) => r.target === target) ? "legacy" : "unreviewed";
   return { status, reviews: current, openRequests };
@@ -835,6 +877,18 @@ export function pendingReviewsForMember(hordeDir: string, runId: string, member:
   const state = collaborationState(hordeDir, runId);
   return unverifiedFindings(hordeDir, runId).filter((finding) => finding.author !== member &&
     !state.reviews.some((r) => r.target === `F${finding.id}` && r.revision === findingRevision(finding) && r.actor === member));
+}
+
+/**
+ * Findings that still await any member's current-revision review: unverified and reviewed by no
+ * non-author member yet. Once other members drain the queue this empties, even if a given member
+ * only reviewed superseded revisions, so the verifier claim-block gate does not fight a stale
+ * queue that other members have already worked through (#142).
+ */
+export function findingsAwaitingReview(hordeDir: string, runId: string): FindingEntry[] {
+  const state = collaborationState(hordeDir, runId);
+  return unverifiedFindings(hordeDir, runId).filter((finding) =>
+    !state.reviews.some((r) => r.target === `F${finding.id}` && r.revision === findingRevision(finding) && r.actor !== finding.author));
 }
 
 /** Current claims without a full independent check, including explicitly disputed ones. */
@@ -862,7 +916,7 @@ export function findingSummaries(hordeDir: string, runId: string): string {
       const corr = entry.corroborators.length > 0 ? ` +${entry.corroborators.join(",")}` : "";
       const check = findingReviewState(entry, state.reviews, state.messages);
       const verified = check.status === "legacy" ? ` verified by ${entry.verifiedBy} (legacy label)` : "";
-      const scoped = ` review=${check.status}` + (check.reviews.length ? ` scoped reviews: ${check.reviews.map((r) => `${r.id} ${r.actor} ${r.verdict}/${r.support}${r.unchecked ? " (limited)" : ""}`).join(", ")}; inspect collaboration for remaining gaps` : "");
+      const scoped = ` review=${check.status}` + (check.reviews.length ? ` scoped reviews: ${check.reviews.map((r) => `${r.id} ${r.actor} ${r.verdict}/${r.support}${hasUncheckedScope(r.unchecked) ? " (limited)" : ""}`).join(", ")}; inspect collaboration for remaining gaps` : "");
       return (
         `F${entry.id}${meta} ${entry.title}${idea}${concern}${delta}${supersedes}` +
         `${supersededBy}${corr}${verified}${scoped}`

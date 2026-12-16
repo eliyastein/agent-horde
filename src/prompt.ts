@@ -6,6 +6,7 @@ import type { FindingCluster } from "./ledger/clusters.js";
 import type { FactEntry } from "./ledger/facts.js";
 import { findingReviewState } from "./ledger/findings.js";
 import type { FindingEntry } from "./ledger/findings.js";
+import { hasUncheckedScope } from "./ledger/collaboration.js";
 import type { PeerMessage, ReviewRecord } from "./ledger/collaboration.js";
 import type { Idea } from "./ledger/ideas.js";
 import type { ResourceEntry } from "./ledger/resources.js";
@@ -95,7 +96,7 @@ function memberContribution(
     findings: findings.filter((finding) => finding.author === name).length,
     verified: findings.filter((finding) => finding.verifiedBy === name).length,
     reviewed: current.filter((f) => ownReview(f) !== undefined).length,
-    fullScope: current.filter((f) => !ownReview(f)?.unchecked.trim() && ownReview(f) !== undefined).length,
+    fullScope: current.filter((f) => ownReview(f) !== undefined && !hasUncheckedScope(ownReview(f)?.unchecked)).length,
     unreviewed: current.filter((f) => f.author !== name && ownReview(f) === undefined).map((f) => f.id),
     ideasClosed: ideas.filter((idea) => idea.mark === "x" && idea.owner === name).length,
   };
@@ -158,7 +159,7 @@ Collaboration loop:
   support=tested|reproduced|derived|sourced, refs=[E#], text=observations. Judge unchecked against the
   target's stated claim or criteria: a gap inside them keeps acceptance open until a full review covers it;
   a limit outside them (one engine, no hardened deployment) goes in limits and is recorded on the
-  acceptance, never as a blocker. Empty unchecked means you checked the whole stated scope. A partial
+  acceptance, never as a blocker. Empty unchecked, or "none", means you checked the whole stated scope. A partial
   verdict refutes nothing and opens no challenge: the acceptance names what it left unchecked. Only
   refutes opens a challenge to the owner; send a challenge yourself when a partial check found a defect.
   When the claim holds but the target states a fact wrongly (a line number, a citation, a figure), add
@@ -891,7 +892,7 @@ function findingDiagnosis(input: RunReportInput): string[] {
   const legacy = input.findings.filter((f) => f.verifiedBy && f.supersededBy === undefined);
   if (legacy.length) lines.push(`- legacy verification labels: ${legacy.length} (historical metadata; superseded by current scoped reviews where present)`);
   if (scoped.length) {
-    lines.push(`- scoped reviews: ${scoped.length} current-revision records across ${new Set(scoped.map((r) => r.target)).size} findings; ${scoped.filter((r) => r.unchecked).length} disclose unchecked assertions`);
+    lines.push(`- scoped reviews: ${scoped.length} current-revision records across ${new Set(scoped.map((r) => r.target)).size} findings; ${scoped.filter((r) => hasUncheckedScope(r.unchecked)).length} disclose unchecked assertions`);
     lines.push(`- scoped methods: ${[...new Set(scoped.map((r) => r.support))].map((s) => `${s}=${scoped.filter((r) => r.support === s).length}`).join(", ")}`);
     lines.push(`- scoped reviewers: ${[...new Set(scoped.map((r) => r.actor))].map((a) => `${a}=${scoped.filter((r) => r.actor === a).length}`).join(", ")}`);
     lines.push(`- findings with scoped checks (see checked/unchecked scope): ${[...new Set(scoped.map((r) => r.target))].join(", ")}`);
