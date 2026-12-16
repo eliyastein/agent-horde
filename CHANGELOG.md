@@ -23,6 +23,10 @@ Notable changes to agent-horde. The format follows Keep a Changelog; versions fo
 
 ### Fixed
 
+- A swarm horde's post-mortem no longer flags a finding, fact or resource carried from the project
+  corpus as a cited-but-unknown id: the consistency check unions the horde's own ledgers with the
+  project corpus it builds on before flagging a citation (#195). A genuinely absent id is still
+  flagged, and a plain run is unaffected.
 - A resource note that cites a file which was never created is recorded as an acceptance issue, so
   the run stays incomplete until the note is amended rather than letting the stale path reach the
   deliverable (#161).

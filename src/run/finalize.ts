@@ -491,27 +491,52 @@ async function produceDeliverable(
  * Generate the post-mortem and cross-check the reviewer's cited ids against the
  * ledger. Path existence is not checked: a post-mortem legitimately names absent files.
  */
-async function producePostmortem(state: HordeState, run: HordeRun, facts: FactEntry[]): Promise<void> {
-  run.postmortem = await runPostmortem(state, run);
-  if (!run.postmortem) return;
+/**
+ * Consistency notes for a synthesized post-mortem: citations of a finding, fact or resource that no
+ * ledger the run can see owns. A swarm horde also sees the project corpus it builds on (`corpusDir`,
+ * its `.horde`), so a carried id is counted as known and not flagged (#195). A plain run's corpus is
+ * its own horde dir, so the union is a no-op there.
+ */
+export function postmortemConsistencyNotes(
+  text: string,
+  run: HordeRun,
+  facts: FactEntry[],
+  corpusDir: string | undefined,
+): string[] {
   let findingIds = new Set<number>();
   try {
-    findingIds = new Set(
-      parseFindings(readHordeFile(run.hordeDir, "findings")).map((finding) => finding.id),
-    );
+    findingIds = new Set(parseFindings(readHordeFile(run.hordeDir, "findings")).map((f) => f.id));
   } catch {
     // FINDINGS.md was removed mid-run; skip the finding cross-check.
   }
   const factIds = new Set(facts.map((fact) => fact.id));
   const knownResources = new Set(listResources(run.hordeDir).map((resource) => resource.id));
-  const notes = ledgerCitationWarnings("post-mortem", run.postmortem, findingIds, factIds);
-  for (const id of resourceCitations(run.postmortem)) {
+  if (corpusDir !== undefined && corpusDir !== run.hordeDir) {
+    try {
+      for (const finding of parseFindings(readHordeFile(corpusDir, "findings"))) {
+        findingIds.add(finding.id);
+      }
+    } catch {
+      // The project corpus has no FINDINGS.md; nothing is carried.
+    }
+    for (const fact of listFacts(corpusDir)) factIds.add(fact.id);
+    for (const resource of listResources(corpusDir)) knownResources.add(resource.id);
+  }
+  const notes = ledgerCitationWarnings("post-mortem", text, findingIds, factIds);
+  for (const id of resourceCitations(text)) {
     if (!knownResources.has(id)) notes.push(`post-mortem cites unknown resource R${id}`);
   }
-  const unique = [...new Set(notes)];
-  if (unique.length > 0) {
+  return [...new Set(notes)];
+}
+
+async function producePostmortem(state: HordeState, run: HordeRun, facts: FactEntry[]): Promise<void> {
+  run.postmortem = await runPostmortem(state, run);
+  if (!run.postmortem) return;
+  const swarm = [state.active, state.finalizing].find((s) => s?.runs.includes(run));
+  const notes = postmortemConsistencyNotes(run.postmortem, run, facts, swarm?.hordeDir);
+  if (notes.length > 0) {
     run.postmortem +=
-      `\n\n## Consistency notes (automated)\n\n` + unique.map((note) => `- ${note}`).join("\n");
+      `\n\n## Consistency notes (automated)\n\n` + notes.map((note) => `- ${note}`).join("\n");
   }
   run.postmortem = reconcilePostmortem(run.postmortem, run.outcome);
 }
