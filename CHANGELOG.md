@@ -4,6 +4,14 @@ Notable changes to agent-horde. The format follows Keep a Changelog; versions fo
 
 ## [Unreleased]
 
+### Fixed
+
+- A carried finding, fact, claim or resource cited in a swarm board post now links to the ledger
+  that owns the id (the project corpus, else the posting horde) instead of the posting horde's own
+  page, which has no such anchor, so the deeplink resolves rather than opening a blank page.
+  Run-local references (reviews, requests, acceptance) still resolve to the posting run (#187
+  follow-up).
+
 ## [0.8.2] - 2026-12-14
 
 ### Fixed

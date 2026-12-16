@@ -134,6 +134,9 @@ const ENTITY_PAGE: Record<string, PageKind> = {
 
 const ENTITY_RE = /\b([FVQATCR])(\d+)\b|(?<![\w#])#(\d+)\b|\b(member-\d+)\b/g;
 
+/** Ledger ids that can be carried from the project corpus, so a reference resolves by ownership. */
+const CARRIED_PREFIX = new Set(["F", "T", "C", "R"]);
+
 /**
  * The in-dashboard href for a matched ledger reference, or undefined when it has no anchor to reach.
  * `ownRun` is the run the surrounding entry belongs to: a reference resolves to that run's pages, so
@@ -147,9 +150,10 @@ function entityHref(match: RegExpExecArray, ctx: RenderContext, ownRun: string |
   if (idea !== undefined) return `${pageHref(base, "ideas")}#idea-${idea}`;
   const page = prefix ? ENTITY_PAGE[prefix] : undefined;
   if (!page) return undefined;
-  // A carried reference resolves to the ledger that owns the id (the scope's own page, else the
-  // project corpus), not whichever page is in view; an id no reachable ledger owns is left unlinked.
-  if (!ownRun && ctx.resolveRef) {
+  // A carried reference (F/T/C/R) resolves to the ledger that owns the id -- the posting run or scope
+  // when it owns the id, else the project corpus -- not whichever run posted it; an id no reachable
+  // ledger owns is left unlinked. Run-local references (V/Q/A) always resolve to the posting run.
+  if (ctx.resolveRef && prefix !== undefined && CARRIED_PREFIX.has(prefix)) {
     const where = ctx.resolveRef(`${prefix}${num}`);
     if (where === undefined) return undefined;
     const refBase = where === "project" ? scopeBase(undefined) : base;

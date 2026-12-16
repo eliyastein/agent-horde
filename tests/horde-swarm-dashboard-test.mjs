@@ -237,6 +237,19 @@ assert.ok(hordeIdeas.includes(`href="/runs/${layout.runIds[0]}/findings#F1">F1</
 assert.ok(hordeIdeas.includes(`href="/findings#F2">F2</a>`), "carried F2 resolves to project from the horde page");
 assert.ok(!hordeIdeas.includes("#F9"), "unknown id unlinked on the horde page");
 
+// A board post carries its posting run, but a carried reference in it still resolves by ownership:
+// the post's own F1 links to the horde page, carried F2 to the project page, an unknown id is left
+// unlinked, and a run-local id (V#) stays on the posting run (#187 follow-up: entityHref honored
+// resolveRef only when no posting run was attached, so carried ids in board posts went blank).
+fs.writeFileSync(path.join(layout.hordeDirs[0], "BOARD.md"),
+  `## Run ${layout.runIds[0]} (2026-10-24 10:05:00): slice 1 [TASK.md sha256:def456]\n\n` +
+  "### 10:06:01 member-1\nresult chains own F1 carried F2 run-local V3 unknown F9\n");
+const boardAgg = get(`/swarms/${layout.id}/board`).body;
+assert.ok(boardAgg.includes(`href="/runs/${layout.runIds[0]}/findings#F1">F1</a>`), `board own F1 links to the horde page:\n${boardAgg}`);
+assert.ok(boardAgg.includes(`href="/findings#F2">F2</a>`), `board carried F2 links to the project page:\n${boardAgg}`);
+assert.ok(boardAgg.includes(`href="/runs/${layout.runIds[0]}/collaboration#V3">V3</a>`), "board run-local V3 stays on the posting run");
+assert.ok(!boardAgg.includes("#F9"), "board unknown id left unlinked");
+
 // A swarm with no hordes on disk still renders rather than 500ing.
 fs.mkdirSync(path.join(hordeDir, "swarms", "20261024-070000"));
 const emptySwarm = get("/swarms/20261024-070000/findings");
