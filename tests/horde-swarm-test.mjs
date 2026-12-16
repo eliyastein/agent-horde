@@ -125,6 +125,7 @@ if (process.argv.includes("--mode")) {
   assert.match(task1, /^Workstream: alpha; gamma$/m);
   assert.match(task1, /^Until stop: yes/m);
   assert.match(task1, /^Context cap: 50000 tokens /m);
+  assert.match(task1, /^Repair caps: each wind-down repair attempt gets at least \d+ input\+output tokens /m, "a launched run's TASK.md states the repair caps (#173)");
   assert.match(fs.readFileSync(path.join(runDirs[0], "PLAN.md"), "utf-8"), /layer 1 \(owner member-1\): alpha\n- layer 2 \(owner member-2\): gamma/);
   const system1 = fs.readFileSync(path.join(runDirs[0], "SYSTEM.md"), "utf-8");
   assert.match(system1, /one of 2 hordes working the same task/);

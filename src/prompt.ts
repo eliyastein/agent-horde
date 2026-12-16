@@ -326,6 +326,14 @@ export function contextCapLine(contextCap: number | undefined): string {
   return `${contextCap} tokens (members compact their context once it passes this size)`;
 }
 
+/** The per-attempt repair caps as TASK.md states them, so a capped repair is not read as unbudgeted. */
+function repairCapsLine(caps: { tokens: number; ms: number; turns: number }): string {
+  return (
+    `Repair caps: each wind-down repair attempt gets at least ${caps.tokens} input+output tokens and ` +
+    `${Math.round(caps.ms / 1000)}s, at most ${caps.turns} turns, and is stopped at its allowance`
+  );
+}
+
 export function taskMarkdown(input: {
   id: string;
   prompt: string;
@@ -339,6 +347,8 @@ export function taskMarkdown(input: {
   budget?: number | undefined;
   /** `--context-cap` in tokens; members compact their context once it passes this size. */
   contextCap?: number | undefined;
+  /** The caps a wind-down repair attempt runs under, which apply with or without a `--budget`. */
+  repairCaps?: { tokens: number; ms: number; turns: number } | undefined;
   /** Set for a horde of a larger swarm: which horde this is and its workstream. */
   swarm?: { id: string; horde: number; hordes: number; slice?: string | undefined } | undefined;
 }): string {
@@ -359,6 +369,7 @@ export function taskMarkdown(input: {
     `Until stop: ${input.untilStop ? "yes (the run continues until stop-clean or stop-hard)" : "no"}`,
     `Budget: ${budget}`,
     `Context cap: ${contextCapLine(input.contextCap)}`,
+    ...(input.repairCaps ? [repairCapsLine(input.repairCaps)] : []),
     ...(swarm ? [`Swarm: ${swarm.id} (horde h${swarm.horde} of ${swarm.hordes})`] : []),
     ...(swarm?.slice ? [`Workstream: ${swarm.slice}`] : []),
     `Task-SHA256: ${taskHash(input.prompt)}`,
