@@ -20,8 +20,15 @@ Notable changes to agent-horde. The format follows Keep a Changelog; versions fo
 - The `deltaOf`/`supersedes` out-of-run error names the carried-corpus case, telling the member to
   cite a finding carried from an earlier run or the project corpus in the finding text rather than
   the link field (#192).
+- A standing solved proposal is re-pinned when a finding it cites is amended or an artifact it cites
+  is republished: its citations move to the current revisions under a new proposal revision and it
+  stays pending, so it is re-validated against current evidence. A superseded cited finding still
+  withdraws the proposal (#151 item 4, #153).
 
 ### Fixed
+
+- Transitive `cross-spawn` and `minimatch` are pinned to patched versions through `overrides`,
+  clearing their advisories (#153).
 
 - A swarm horde's post-mortem no longer flags a finding, fact or resource carried from the project
   corpus as a cited-but-unknown id: the consistency check unions the horde's own ledgers with the
