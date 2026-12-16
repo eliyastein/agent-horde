@@ -4,13 +4,51 @@ Notable changes to agent-horde. The format follows Keep a Changelog; versions fo
 
 ## [Unreleased]
 
+### Added
+
+- A fact can be withdrawn from current ground: a correction filed with `supersedes=T#` bypasses
+  dedup and marks the old fact superseded, and a fact can be retracted outright with no
+  replacement. A superseded or retracted fact drops out of current ground, and an answer that
+  quotes it is refused (#145).
+
+### Changed
+
+- Claiming a resource that names a listening port asks for a cleanup note, and warns when another
+  resource already owns that port so a second server is not started on it (#176).
+- The dashboard footer links the package name to the project homepage read from `package.json`
+  (https only), next to the version (#181).
+- The `deltaOf`/`supersedes` out-of-run error names the carried-corpus case, telling the member to
+  cite a finding carried from an earlier run or the project corpus in the finding text rather than
+  the link field (#192).
+
 ### Fixed
 
-- A carried finding, fact, claim or resource cited in a swarm board post now links to the ledger
-  that owns the id (the project corpus, else the posting horde) instead of the posting horde's own
-  page, which has no such anchor, so the deeplink resolves rather than opening a blank page.
-  Run-local references (reviews, requests, acceptance) still resolve to the posting run (#187
-  follow-up).
+- A resource note that cites a file which was never created is recorded as an acceptance issue, so
+  the run stays incomplete until the note is amended rather than letting the stale path reach the
+  deliverable (#161).
+- A resource path already rooted at the horde dir (`.horde/runs/<id>/...`) resolves to the artifact
+  it names instead of being reported missing from a doubled `.horde` segment (#161).
+- A blocking challenge whose target was republished or amended to address it after the challenge
+  was raised is auto-resolved at finalize, so an answer the owner already fixed no longer freezes
+  as blocked; a challenge on an unchanged target still holds acceptance (#149).
+- The acceptance issue for an artifact whose dependency has an open blocking request names the open
+  request ids instead of calling the dependency disputed, which had contradicted the coverage line
+  (#174).
+- The missing-resource-path check applies only to resources the run owns, so a path carried from an
+  earlier run is not re-flagged (#172).
+- A re-validation reserves and raises budget sized by its answer thread plus one review or reattest,
+  not its whole queue, so one large re-validator no longer claims the repair budget and skips the
+  owner of a blocked artifact (#173).
+- A finding or deliverable that cites a resource carried from an earlier run resolves the id against
+  the whole resource registry, so it is no longer reported as citing a missing resource or struck
+  from the deliverable (#182).
+- Carried findings, facts, claims and resources deeplink to the ledger that owns the id (the run's
+  own page, else the project corpus) on the dashboard ledger pages, instead of a blank anchor on the
+  page in view (#187).
+- A carried finding, fact, claim or resource cited in a swarm board post links to the ledger that
+  owns the id (the project corpus, else the posting horde) instead of the posting horde's own page,
+  which has no such anchor, so the deeplink resolves rather than opening a blank page. Run-local
+  references (reviews, requests, acceptance) still resolve to the posting run (#196).
 
 ## [0.8.2] - 2026-12-14
 
