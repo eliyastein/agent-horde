@@ -181,22 +181,27 @@ function collisionMessage(command: string, other: ResourceEntry): string {
 }
 
 // Filesystem paths cited in a resource note, used to detect overlapping scopes.
-// A URL, a bare filename, or a docker image ref (no slash, or a scheme) is ignored.
+// A URL, a bare filename, or a docker image ref (no slash, or a scheme) is ignored. A shell
+// placeholder segment (`$VAR`, `${VAR}`) stays part of the path, so a note written against
+// `runs/$PI_HORDE_RUN/artifacts/rig` is not cut down to the `runs` directory above it.
 function resourceNotePaths(note: string): string[] {
   const out: string[] = [];
-  for (const match of note.matchAll(/(?<![\w:/.])(?:\.{1,2}\/)?[\w.-]+(?:\/[\w.-]+)+\/?/g)) {
+  for (const match of note.matchAll(/(?<![\w:/.$])(?:\.{1,2}\/)?[\w.-]+(?:\/(?:[\w.-]+|\$\{?\w+\}?))+\/?/g)) {
     const raw = match[0].replace(/\/+$/, "").replace(/^\.\//, "");
     if (raw.includes("/") && !/^[a-z][a-z0-9+.-]*:/i.test(raw)) out.push(raw);
   }
   return out;
 }
 
-/** True when `a` and `b` name the same path or one is a directory ancestor of the other. */
+/**
+ * True when `a` and `b` name the same path or one is a directory ancestor of the other. A
+ * placeholder segment stands for any one directory name.
+ */
 function pathsOverlap(a: string, b: string): boolean {
   const sa = a.split("/").filter(Boolean);
   const sb = b.split("/").filter(Boolean);
   const [shorter, longer] = sa.length <= sb.length ? [sa, sb] : [sb, sa];
-  return shorter.length > 0 && shorter.every((seg, i) => seg === longer[i]);
+  return shorter.length > 0 && shorter.every((seg, i) => seg === longer[i] || seg.startsWith("$") || longer[i]?.startsWith("$") === true);
 }
 
 /** Refuse a new resource whose cited path nests with an existing one's; name the R# to reuse. */
