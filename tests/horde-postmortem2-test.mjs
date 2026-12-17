@@ -102,6 +102,21 @@ if (process.argv.includes("--mode")) {
   // A disjoint path is still allowed.
   const disjoint = await ledger.claimResource(hordeD, "member-2", { name: "kit fingerprints", note: "captures under artifacts/kits/frames" });
   assert.equal(disjoint.reused, false, "a disjoint resource path is accepted");
+  // A note that names its run dir through a shell placeholder keeps its full path: it must not
+  // collapse to the runs directory and refuse every later resource under it.
+  await ledger.claimResource(hordeD, "member-1", { name: "repro rig", note: "rig under .horde/runs/$PI_HORDE_RUN/artifacts/rig (serve.mjs, drive.mjs)" });
+  const sibling = await ledger.claimResource(hordeD, "member-3", { name: "render probe", note: "probe under .horde/runs/20260101-000000/artifacts/render-probe" });
+  assert.equal(sibling.reused, false, "a sibling path under the same run dir is accepted beside a placeholder-path resource");
+  await assert.rejects(
+    ledger.claimResource(hordeD, "member-3", { name: "rig scenarios", note: "scenarios under .horde/runs/20260101-000000/artifacts/rig/scenarios" }),
+    /overlaps R\d+ \("\.horde\/runs\/\$PI_HORDE_RUN\/artifacts\/rig"\)/,
+    "a path nested under the placeholder-path resource is still refused, naming the full path",
+  );
+  await assert.rejects(
+    ledger.claimResource(hordeD, "member-3", { name: "braced rig", note: "copy under .horde/runs/${PI_HORDE_RUN}/artifacts/rig" }),
+    /overlaps R\d+/,
+    "the braced placeholder form matches the same resource",
+  );
 
   // ---- E. per-member metrics in SUMMARY.md ---------------------------------
   const member = (name) => ({

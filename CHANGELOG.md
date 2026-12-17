@@ -26,6 +26,10 @@ Notable changes to agent-horde. The format follows Keep a Changelog; versions fo
 
 ### Fixed
 
+- A resource note that names its path through a shell placeholder (`runs/$PI_HORDE_RUN/artifacts/...`)
+  keeps the whole path for the overlap check. The path was cut at the placeholder, so the resource
+  appeared to own the runs directory and every later resource claimed under it was refused as
+  overlapping (#200).
 - A swarm horde's post-mortem no longer flags a finding, fact or resource carried from the project
   corpus as a cited-but-unknown id: the consistency check unions the horde's own ledgers with the
   project corpus it builds on before flagging a citation (#195). A genuinely absent id is still
