@@ -30,6 +30,10 @@ Notable changes to agent-horde. The format follows Keep a Changelog; versions fo
 
 ### Fixed
 
+- Wind-down no longer resolves a blocking challenge just because its target was revised. The
+  challenge is auto-resolved only when another member reviewed the revised revision; otherwise it
+  stays open and ACCEPTANCE.md marks it "fixed, awaiting reattestation", so a challenge cannot read
+  as settled while the revision it produced is unreviewed (#190).
 - The synthesized ANSWER.md no longer says no member proposed a solve when proposals were made and
   withdrawn; it states how many were withdrawn and why (#201).
 - A finding that cites a shell brace list of files (`dir/{a.ts,b.html}`) has each listed file checked
