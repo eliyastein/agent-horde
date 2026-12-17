@@ -30,7 +30,6 @@ Notable changes to agent-horde. The format follows Keep a Changelog; versions fo
 
 ### Fixed
 
-
 - A resource note that names its path through a shell placeholder (`runs/$PI_HORDE_RUN/artifacts/...`)
   keeps the whole path for the overlap check. The path was cut at the placeholder, so the resource
   appeared to own the runs directory and every later resource claimed under it was refused as
