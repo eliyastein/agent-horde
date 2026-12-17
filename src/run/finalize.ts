@@ -147,6 +147,13 @@ export function ideasOpenAtStart(ideas: Idea[], startClosedIdeaIds: number[]): I
   return ideas.filter((idea) => !closedBefore.has(idea.id));
 }
 
+/** Each solve proposal the run withdrew, as "member: reason", in the order they were withdrawn. */
+function withdrawnProposals(run: HordeRun): string[] {
+  return readEvents(run.hordeDir, run.id)
+    .filter((event) => event.action === "solved-withdrawn")
+    .map((event) => `${String(event.payload?.member ?? "a member")}: ${String(event.payload?.reason ?? "no reason recorded")}`);
+}
+
 /**
  * A synthesized answer for a run that closed work without a solve proposal. It names the closed
  * and ruled-out ideas, each finding's review status, and the blockers open at freeze, so a run
@@ -159,8 +166,13 @@ export function answerScaffold(
   ideas: Idea[],
   findingCount: number,
   acceptance: { status: string; hash: string; issues: string[] },
-  hasDeliverable: boolean,
+  /** `withdrawn` lists each solve proposal the run withdrew, as "member: reason". */
+  opts: { hasDeliverable: boolean; withdrawn?: string[] | undefined },
 ): string | undefined {
+  const withdrawn = opts.withdrawn ?? [];
+  const lead = withdrawn.length
+    ? `No solve proposal stood at the end of the run: ${withdrawn.length} proposed and withdrawn (${withdrawn.join("; ")}). `
+    : "No member proposed a solve. ";
   const closed = ideas.filter((idea) => idea.mark === "x");
   const ruled = ideas.filter((idea) => idea.mark === "!");
   const openIdeas = ideas.filter((idea) => idea.mark === " " || idea.mark === "~");
@@ -179,9 +191,10 @@ export function answerScaffold(
   return [
     `# Answer - run ${runId}`,
     "",
-    "No member proposed a solve. This answer is synthesized from the run's closed ideas and filed " +
+    lead +
+      "This answer is synthesized from the run's closed ideas and filed " +
       "findings so the run has a scoreable result; it is not a member's claim. " +
-      (hasDeliverable ? "See DELIVERABLE.md for the reconciled operator output and " : "See ") +
+      (opts.hasDeliverable ? "See DELIVERABLE.md for the reconciled operator output and " : "See ") +
       "ACCEPTANCE.md for the authoritative protocol status.",
     "",
     `Status: acceptance ${acceptance.status} (snapshot ${acceptance.hash}). ` +
@@ -669,11 +682,12 @@ export async function finalizeRun(state: HordeState, swarm: Swarm, run: HordeRun
     const objection = answer ? answerObjectionFor(run.hordeDir, run.id, answer.proposal) : undefined;
     const annotate = answer !== undefined && (acceptance.issues.length > 0 || objection !== undefined);
     if (annotate) annotateAnswer(run, answer, acceptance, objection);
-    // No member proposed a solve: synthesize a scoreable answer from the closed work instead of none.
+    // No proposal stands: synthesize a scoreable answer from the closed work instead of none.
     const scaffold = answer === undefined;
+    const withdrawn = scaffold ? withdrawnProposals(run) : [];
     const runIdeas = ideasOpenAtStart(ledgers.ideas, run.startClosedIdeaIds);
     if (scaffold) {
-      const content = answerScaffold(run.id, runIdeas, ledgers.findings.length, acceptance, false);
+      const content = answerScaffold(run.id, runIdeas, ledgers.findings.length, acceptance, { hasDeliverable: false, withdrawn });
       if (content) writeRunFile(run, "ANSWER.md", content);
     }
     // Workers and bounded repairs have exited; only now may their labs be torn down.
@@ -684,7 +698,7 @@ export async function finalizeRun(state: HordeState, swarm: Swarm, run: HordeRun
     await synthesize(state, run, ledgers, reportInput, now);
     if (annotate && run.deliverable) annotateAnswer(run, answer, acceptance, objection);
     if (scaffold && run.deliverable) {
-      const content = answerScaffold(run.id, runIdeas, ledgers.findings.length, acceptance, true);
+      const content = answerScaffold(run.id, runIdeas, ledgers.findings.length, acceptance, { hasDeliverable: true, withdrawn });
       if (content) writeRunFile(run, "ANSWER.md", content);
     }
     sendReport(state, swarm, run, ledgers, now);
