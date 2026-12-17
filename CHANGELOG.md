@@ -4,6 +4,8 @@ Notable changes to agent-horde. The format follows Keep a Changelog; versions fo
 
 ## [Unreleased]
 
+## [0.9.0] - 2026-12-16
+
 ### Added
 
 - A fact can be withdrawn from current ground: a correction filed with `supersedes=T#` bypasses
@@ -30,10 +32,6 @@ Notable changes to agent-horde. The format follows Keep a Changelog; versions fo
 
 ### Fixed
 
-- Wind-down no longer resolves a blocking challenge just because its target was revised. The
-  challenge is auto-resolved only when another member reviewed the revised revision; otherwise it
-  stays open and ACCEPTANCE.md marks it "fixed, awaiting reattestation", so a challenge cannot read
-  as settled while the revision it produced is unreviewed (#190).
 - The synthesized ANSWER.md no longer says no member proposed a solve when proposals were made and
   withdrawn; it states how many were withdrawn and why (#201).
 - A finding that cites a shell brace list of files (`dir/{a.ts,b.html}`) has each listed file checked
@@ -51,9 +49,11 @@ Notable changes to agent-horde. The format follows Keep a Changelog; versions fo
   deliverable (#161).
 - A resource path already rooted at the horde dir (`.horde/runs/<id>/...`) resolves to the artifact
   it names instead of being reported missing from a doubled `.horde` segment (#161).
-- A blocking challenge whose target was republished or amended to address it after the challenge
-  was raised is auto-resolved at finalize, so an answer the owner already fixed no longer freezes
-  as blocked; a challenge on an unchanged target still holds acceptance (#149).
+- A blocking challenge whose target was republished or amended after the challenge was raised, and
+  whose revised revision another member reviewed, is auto-resolved at finalize, so an answer the
+  owner already fixed no longer freezes as blocked. With no review of the revised revision the
+  challenge stays open and ACCEPTANCE.md marks it "fixed, awaiting reattestation"; a challenge on an
+  unchanged target still holds acceptance (#149, #190).
 - The acceptance issue for an artifact whose dependency has an open blocking request names the open
   request ids instead of calling the dependency disputed, which had contradicted the coverage line
   (#174).
