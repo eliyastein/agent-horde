@@ -127,9 +127,15 @@ export function loadCollaborationReport(hordeDir: string, runId: string, termina
   const notes = blockers
     .filter((m) => excused.has(m.id))
     .map((m) => `infra: ${m.id} ${m.target}: blocking ${m.kind} from ${m.sender} was raised under the standing solve proposal and never delivered before the run ended; not counted against acceptance`);
+  const runFindings = listFindingsForRun(hordeDir, runId);
+  const awaiting = (m: PeerMessage): string => {
+    const revised = blockerRevisionState(state, runFindings, m);
+    if (!revised || revised.reviews.length > 0) return "";
+    return `; ${m.target} was revised to @${revised.current.slice(0, 12)} after it was raised and that revision has no independent review (fixed, awaiting reattestation)`;
+  };
   const issues = blockers
     .filter((m) => !excused.has(m.id))
-    .map((m) => `${m.id} ${m.target}: ${m.state} blocking ${m.kind}${neverDelivered(m) ? " (never delivered)" : ""}`);
+    .map((m) => `${m.id} ${m.target}: ${m.state} blocking ${m.kind}${neverDelivered(m) ? " (never delivered)" : ""}${awaiting(m)}`);
   const rc: ReportContext = { hordeDir, runId, state, blockers, excused };
   const acceptedArtifacts: string[] = [];
   const limits: string[] = [];
@@ -240,19 +246,42 @@ function coverageLine(c: CoverageCounts, total: number): string {
 }
 
 /** The current revision of a blocking message's target (an F# finding or an A# artifact), if known. */
-function blockerTargetRevision(state: CollaborationState, findings: ReturnType<typeof listFindingsForRun>, target: string): string | undefined {
+function blockerTargetRevision(state: CollaborationState, findings: RunFindings, target: string): string | undefined {
   const finding = findings.find((f) => `F${f.id}` === target);
   if (finding) return findingRevision(finding);
   return state.artifacts.find((a) => a.id === target)?.hash;
 }
 
+type RunFindings = ReturnType<typeof listFindingsForRun>;
+
 /**
- * At wind-down a blocking challenge whose target was revised after the challenge was raised is
- * auto-resolved: the owner already published the change the challenge asked for, so the challenge
- * stops reading as a live dispute instead of holding acceptance on a fix that was made. A challenge
- * whose target is unchanged is left open, because at this layer it cannot be told apart from a real
- * unaddressed dispute; a genuine refutation also still marks its target disputed through review
- * coverage, independent of this (#149). Call this once, at finalize, before the acceptance freeze.
+ * Where a blocking message's target stands against the revision the message was raised on:
+ * unchanged (or unknown), or revised, with the non-owner reviews of the revised revision that do
+ * not refute it.
+ */
+function blockerRevisionState(
+  state: CollaborationState,
+  findings: RunFindings,
+  m: { target: string; revision?: string | undefined },
+): { current: string; reviews: string[] } | undefined {
+  const current = blockerTargetRevision(state, findings, m.target);
+  if (m.revision === undefined || current === undefined || current === m.revision) return undefined;
+  const owner = findings.find((f) => `F${f.id}` === m.target)?.author ?? state.artifacts.find((a) => a.id === m.target)?.owner;
+  const reviews = state.reviews
+    .filter((r) => r.target === m.target && r.revision === current && r.actor !== owner && r.verdict !== "refutes")
+    .map((r) => r.id);
+  return { current, reviews };
+}
+
+/**
+ * At wind-down a blocking challenge whose target was revised after the challenge was raised, and
+ * whose revised revision another member has reviewed, is auto-resolved: the owner published the
+ * change and it was checked, so the challenge stops reading as a live dispute (#149). A revision
+ * bump alone does not resolve it: with no review of the revised revision the challenge stays open
+ * as fixed-awaiting-reattestation, so it cannot read as settled while acceptance reports that
+ * revision unreviewed (#190). A challenge whose target is unchanged is left open, because at this
+ * layer it cannot be told apart from a real unaddressed dispute. Call this once, at finalize,
+ * before the acceptance freeze.
  */
 export async function clearOrphanedBlockers(hordeDir: string, runId: string): Promise<number> {
   const state = collaborationState(hordeDir, runId);
@@ -260,9 +289,9 @@ export async function clearOrphanedBlockers(hordeDir: string, runId: string): Pr
   const clearances: Array<{ id: string; text: string; refs: string[] }> = [];
   for (const m of state.messages) {
     if (!m.blocking || m.state === "resolved") continue;
-    const current = blockerTargetRevision(state, findings, m.target);
-    if (m.revision !== undefined && current !== undefined && current !== m.revision) {
-      clearances.push({ id: m.id, refs: [], text: `auto-resolved at wind-down: ${m.target} was revised to @${current.slice(0, 12)} after the ${m.kind} was raised, so the requested change is taken as made` });
+    const revised = blockerRevisionState(state, findings, m);
+    if (revised && revised.reviews.length > 0) {
+      clearances.push({ id: m.id, refs: [], text: `auto-resolved at wind-down: ${m.target} was revised to @${revised.current.slice(0, 12)} after the ${m.kind} was raised and ${revised.reviews.join(", ")} reviewed that revision, so the requested change is taken as made` });
     }
   }
   if (clearances.length === 0) return 0;
