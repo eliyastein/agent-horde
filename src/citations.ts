@@ -46,6 +46,19 @@ function citedFileMissing(run: HordeRun, ref: string, baseDir?: string): boolean
   return !fileNamedUnder(run.runDir, base) && !fileNamedUnder(run.cwd, base);
 }
 
+/**
+ * The paths a cited artifact reference names. A shell brace list (`dir/{a.ts,b.html}`) names one
+ * file per item, so each is checked on its own rather than the literal braces. A reference with any
+ * other brace form (a range, nesting) is shorthand, not a path, and names nothing to check.
+ */
+export function artifactRefPaths(ref: string): string[] {
+  if (!/[{}]/.test(ref)) return [ref];
+  const list = /^([^{}]*)\{([^{}]*,[^{}]*)\}([^{}]*)$/.exec(ref);
+  if (!list) return [];
+  const [, head = "", items = "", tail = ""] = list;
+  return items.split(",").map((item) => item.trim()).filter(Boolean).map((item) => `${head}${item}${tail}`);
+}
+
 export function resourceCitations(text: string): number[] {
   // Exclude run ids embedded in paths such as .horde/runs/R1/artifacts/poc.py.
   return [...text.matchAll(/(?<![/A-Za-z0-9_-])R(\d+)\b/g)].map((match) => Number(match[1]));
@@ -108,7 +121,9 @@ export function reportConsistencyWarnings(
       // An unexpanded placeholder such as .horde/runs/$RUN/... is a member typo,
       // not a real path; existence-checking it only produces noise.
       if (ref.includes("$")) continue;
-      if (!fs.existsSync(path.resolve(run.cwd, ref))) warnings.add(`F${finding.id} artifact path is missing: ${ref}`);
+      for (const file of artifactRefPaths(ref)) {
+        if (!fs.existsSync(path.resolve(run.cwd, file))) warnings.add(`F${finding.id} artifact path is missing: ${file}`);
+      }
     }
     for (const id of cited) if (!resourceIds.has(id)) warnings.add(`F${finding.id} cites missing resource R${id}`);
   }

@@ -34,7 +34,7 @@ const acceptance = {
 };
 
 // Full scaffold: every section present, with the DELIVERABLE pointer.
-const full = answerScaffold("20261121-213757-h2", ideas, 12, acceptance, true);
+const full = answerScaffold("20261121-213757-h2", ideas, 12, acceptance, { hasDeliverable: true });
 assert.ok(full, "scaffold is produced when the run closed ideas and filed findings");
 assert.match(full, /^# Answer - run 20261121-213757-h2/);
 assert.match(full, /No member proposed a solve/);
@@ -48,31 +48,36 @@ assert.match(full, /## Findings and review status\n- F1: no independent review[\
 assert.match(full, /## Open blockers at freeze\n- Q118 A82: responded blocking challenge/);
 assert.match(full, /## Artifacts excluded from recommended output\n- A82@deadbeef: blocked by Q118/);
 
+// Proposals that were made and withdrawn are named instead of claiming none was made.
+const fell = answerScaffold("r", ideas, 12, acceptance, { hasDeliverable: true, withdrawn: ["member-6: cites amended F7", "member-6: cites amended F7"] });
+assert.doesNotMatch(fell, /No member proposed a solve/);
+assert.match(fell, /No solve proposal stood at the end of the run: 2 proposed and withdrawn \(member-6: cites amended F7; member-6: cites amended F7\)\. This answer is synthesized/);
+
 // Without a deliverable yet, the pointer is just to ACCEPTANCE.md.
-const early = answerScaffold("r", ideas, 12, acceptance, false);
+const early = answerScaffold("r", ideas, 12, acceptance, { hasDeliverable: false });
 assert.match(early, /it is not a member's claim\. See ACCEPTANCE\.md/);
 assert.doesNotMatch(early, /DELIVERABLE\.md/);
 
 // Findings but no review lines: the count stands in.
-const noReviews = answerScaffold("r", [], 3, { status: "incomplete", hash: "h", issues: [] }, false);
+const noReviews = answerScaffold("r", [], 3, { status: "incomplete", hash: "h", issues: [] }, { hasDeliverable: false });
 assert.match(noReviews, /## Findings and review status\n- 3 finding\(s\) filed; see FINDINGS\.md/);
 assert.doesNotMatch(noReviews, /## Open blockers at freeze/);
 assert.doesNotMatch(noReviews, /## Ideas closed/);
 
 // A run that produced nothing gets no scaffold.
-const empty = answerScaffold("r", [{ id: 1, mark: "~", text: "wip", owner: "member-1" }], 0, { status: "complete", hash: "h", issues: [] }, false);
+const empty = answerScaffold("r", [{ id: 1, mark: "~", text: "wip", owner: "member-1" }], 0, { status: "complete", hash: "h", issues: [] }, { hasDeliverable: false });
 assert.equal(empty, undefined, "no findings and no closed ideas means no scaffold");
 
 // The ideas ledger carries over between runs in one directory: ideas an earlier run closed or
 // ruled out are not this run's work, while ideas it left open and ideas closed since are.
 const carried = ideasOpenAtStart(ideas, [1, 3]);
 assert.deepEqual(carried.map((idea) => idea.id), [2, 4]);
-const scoped = answerScaffold("r", carried, 1, { status: "incomplete", hash: "h", issues: [] }, false);
+const scoped = answerScaffold("r", carried, 1, { status: "incomplete", hash: "h", issues: [] }, { hasDeliverable: false });
 assert.match(scoped, /1 finding\(s\) filed, 1 idea\(s\) closed, 0 ruled out/);
 assert.doesNotMatch(scoped, /Passive infra map|Duplicate of #1/);
 assert.match(scoped, /## Ideas still open\n- #4 Attribution corpus/);
 assert.equal(
-  answerScaffold("r", ideasOpenAtStart(ideas, [1, 2, 3]), 0, { status: "complete", hash: "h", issues: [] }, false),
+  answerScaffold("r", ideasOpenAtStart(ideas, [1, 2, 3]), 0, { status: "complete", hash: "h", issues: [] }, { hasDeliverable: false }),
   undefined,
   "work closed only by an earlier run produces no scaffold",
 );

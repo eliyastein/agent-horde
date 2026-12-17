@@ -34,6 +34,10 @@ Notable changes to agent-horde. The format follows Keep a Changelog; versions fo
   challenge is auto-resolved only when another member reviewed the revised revision; otherwise it
   stays open and ACCEPTANCE.md marks it "fixed, awaiting reattestation", so a challenge cannot read
   as settled while the revision it produced is unreviewed (#190).
+- The synthesized ANSWER.md no longer says no member proposed a solve when proposals were made and
+  withdrawn; it states how many were withdrawn and why (#201).
+- A finding that cites a shell brace list of files (`dir/{a.ts,b.html}`) has each listed file checked
+  on its own, so the literal brace text is no longer reported as a missing artifact path (#201).
 - A resource note that names its path through a shell placeholder (`runs/$PI_HORDE_RUN/artifacts/...`)
   keeps the whole path for the overlap check. The path was cut at the placeholder, so the resource
   appeared to own the runs directory and every later resource claimed under it was refused as
