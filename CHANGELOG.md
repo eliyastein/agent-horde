@@ -4,6 +4,12 @@ Notable changes to agent-horde. The format follows Keep a Changelog; versions fo
 
 ## [Unreleased]
 
+### Changed
+
+- Filing or amending a finding that cites a resource id no registry defines (this horde's, a sibling
+  horde's or the project corpus's) still records it, and the receipt names the undefined `R#` so the
+  member can fix the citation while it is still working (#193).
+
 ## [0.9.0] - 2026-12-16
 
 ### Added
