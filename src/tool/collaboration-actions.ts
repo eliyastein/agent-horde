@@ -1,8 +1,9 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
+import { dataNonce, frameData } from "../envelope.js";
 import { listFindingsForRun } from "../ledger/findings.js";
 import { requireParam, requireText } from "../ledger/files.js";
-import { collaborationState, openMessages, projectCollaboration } from "../ledger/collaboration.js";
+import { collaborationState, hasUncheckedScope, openMessages, projectCollaboration } from "../ledger/collaboration.js";
 import type { ArtifactRecord, CollaborationState, PeerMessage } from "../ledger/collaboration.js";
 import { readEvents, transactEvent } from "../ledger/events.js";
 import type { EventContext, EventDraft } from "../ledger/events.js";
@@ -12,6 +13,26 @@ import { resourceTransition } from "./resource-contract.js";
 import type { HordeToolParams } from "./params.js";
 
 export const COLLABORATION_ACTIONS = new Set(["inbox", "message", "ack", "respond", "resolve", "defer", "attach", "review", "reattest", "artifact", "resource-state", "collaboration", "inspect"]);
+
+/** Peer-authored free-text fields in the read-action output; their values are framed as data. */
+const PEER_BODY_FIELDS = new Set(["text", "response", "resolution"]);
+
+/**
+ * Recursively frame the peer-authored body fields of a read-action result, leaving ids, states,
+ * hashes, revisions and every other field untouched so the output stays valid JSON (#55).
+ */
+function frameBodies(value: unknown, nonce: string): unknown {
+  if (Array.isArray(value)) return value.map((entry) => frameBodies(entry, nonce));
+  if (value && typeof value === "object") {
+    const out: Record<string, unknown> = {};
+    for (const [key, entry] of Object.entries(value)) {
+      out[key] =
+        PEER_BODY_FIELDS.has(key) && typeof entry === "string" ? frameData(entry, nonce) : frameBodies(entry, nonce);
+    }
+    return out;
+  }
+  return value;
+}
 interface CollaborationCommand {
   ctx: EventContext;
   state: CollaborationState;
@@ -20,11 +41,23 @@ interface CollaborationCommand {
 }
 
 function evidenceRefs(state: CollaborationState, refs: string[] = []): string[] {
+  const resolved: string[] = [];
   for (const id of refs) {
-    if (state.evidence.some((e) => e.id === id)) continue;
-    // A review is the record members most want to cite; it already names the evidence it rests on.
+    if (state.evidence.some((e) => e.id === id)) {
+      resolved.push(id);
+      continue;
+    }
+    // A review already names the evidence it rests on, so a member who cites the V# instead of its
+    // E# is accepted and resolved to that evidence rather than rejected into a retry (#150). A
+    // review with no evidence has nothing to stand in for and is still refused.
     const review = state.reviews.find((r) => r.id === id);
-    if (review) throw new Error(`horde: ${id} is a review, not evidence; cite its evidence instead: ${review.evidence.join(", ") || "none recorded"}`);
+    if (review) {
+      if (review.evidence.length === 0) {
+        throw new Error(`horde: ${id} is a review with no recorded evidence to cite; attach evidence to its target first`);
+      }
+      resolved.push(...review.evidence);
+      continue;
+    }
     // Evidence ids share the event counter, so the E# of the event that recorded V#, A# or Q# is
     // the guess a member makes when it knows the record but not its evidence.
     const recorded = recordedAtEvent(state, id);
@@ -32,7 +65,9 @@ function evidenceRefs(state: CollaborationState, refs: string[] = []): string[] 
     const kind = /^[A-Z]\d+$/.test(id) && !id.startsWith("E") ? `; ${id} is not evidence, refs take E# ids (attach evidence first, or name ${id} as the target)` : "";
     throw new Error(`horde: unknown evidence ${id}${kind}`);
   }
-  return refs;
+  // A member may cite both a review and its evidence, or two reviews sharing evidence; keep the
+  // first mention of each E# so parents and revision checks see each exactly once.
+  return [...new Set(resolved)];
 }
 
 function recordedAtEvent(state: CollaborationState, id: string): { id: string; hint: string } | undefined {
@@ -141,7 +176,7 @@ function requireOwnReview(c: CollaborationCommand, target: string, revision: str
       ? `horde: no response yet; to withdraw your own challenge, record a supporting review of ${target}@${revision.slice(0, 12)} and cite evidence on it`
       : "horde: resolve requires your supporting review of the current revision; finding limitations remain acceptance debt");
   }
-  if (!withdrawal && target.startsWith("A") && review.unchecked) throw new Error("horde: resolve requires your supporting review of the current revision; finding limitations remain acceptance debt");
+  if (!withdrawal && target.startsWith("A") && hasUncheckedScope(review.unchecked)) throw new Error("horde: resolve requires your supporting review of the current revision; finding limitations remain acceptance debt");
 }
 
 /**
@@ -157,7 +192,7 @@ function requireRecipientReview(c: CollaborationCommand, m: PeerMessage, target:
     const missing = review ? `${review.id} is ${review.verdict}, not supports` : `no supporting review of ${short} by ${m.to} yet`;
     throw new Error(`${prefix}: ${missing}; ask ${m.to} to review the current revision`);
   }
-  if (!withdrawal && target.startsWith("A") && review.unchecked) {
+  if (!withdrawal && target.startsWith("A") && hasUncheckedScope(review.unchecked)) {
     throw new Error(`${prefix}: ${review.id} left unchecked: ${review.unchecked}; ask ${m.to} for a full review of ${short}`);
   }
 }
@@ -349,7 +384,9 @@ export async function runCollaborationAction(ctx: EventContext, rawParams: Horde
     const target = message ? responseSubject({ ctx, state, params, seq: state.seq }, message) : params.target;
     const value = params.action === "inbox" ? openMessages(state).filter((m) => m.to === ctx.actor || m.sender === ctx.actor)
       : params.action === "inspect" ? { ...inspectRecord(ctx, state, requireParam(target, "target", params.action), params.detail), ...(message ? { message } : {}) } : collaborationView(state, params);
-    return { text: JSON.stringify(value) };
+    // Frame the peer-authored body fields so the reader treats them as data; ids, states, hashes
+    // and revisions keep their own unframed fields, and the output stays valid JSON (#55).
+    return { text: JSON.stringify(frameBodies(value, dataNonce())) };
   }
   const event = await transactEvent({ ...ctx, inputHash: hashText(JSON.stringify(params)) }, params.action, (events, seq) => {
     try {

@@ -87,10 +87,16 @@ export interface HordeRun extends MemberRunInfo {
   solvedContest?: { proposal: SolvedSignal; blockers: number[] } | undefined;
   /** The last proposal another member confirmed; the same text and citations keep that confirmation. */
   solvedConfirmation?: { proposal: SolvedSignal; validator: string } | undefined;
+  /** The omitted-finding set last surfaced to the board, so the note is posted once per change, not every poll. */
+  solvedOmittedNoted?: string | undefined;
   /** Blocking requests already answered with a fresh session of their recipient, as `member:Q#`. */
   backlogServed?: string[] | undefined;
   /** True once the parent has warned that a validated solve still has unverified findings. */
   solvedVerificationNotice?: boolean | undefined;
+  /** Epoch ms when a validator first confirmed the current proposal; the collaboration-debt grace runs from here. */
+  solvedValidatedAt?: number | undefined;
+  /** True once the parent has warned that a validated solve is held only by collaboration debt. */
+  solvedCollabNotice?: boolean | undefined;
   /** The swarm's `--budget` in dollars, recorded per run for TASK.md and the events. */
   budget?: number | undefined;
   /** Cost in dollars of each member session that has ended, for the budget's admission check. */

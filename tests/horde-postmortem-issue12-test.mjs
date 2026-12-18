@@ -207,15 +207,18 @@ const ctxStub = { ui: { notify: () => {} }, hasUI: false };
   assert.ok(!fs.existsSync(path.join(runDir, ".solved")));
   assert.match(fs.readFileSync(path.join(hordeDir, "BOARD.md"), "utf8"), new RegExp(`SOLVED proposal by member-1 withdrawn: it cites superseded F${f2.id} \\(now F${f3.id}\\)`));
 
-  // An amend to a cited finding is handled like a supersession: refused to validate, then withdrawn.
+  // An amend to a cited finding re-pins the proposal to the current revision and keeps it pending,
+  // rather than withdrawing it; a supersession (above) still withdraws (#151 item 4).
   await act(runId, "member-1", { action: "solved", text: `There are fourteen chapters (F${f3.id})` });
   assert.equal(signals.readSolved(runDir).cites[`F${f3.id}`], findings.findingRevision(f3), "the proposal pins the cited revision");
   solved.checkSolved(run, ctxStub);
+  const beforeRepin = run.solved.revision;
   await findings.amendFinding(hordeDir, runId, "member-3", { id: f3.id, text: "The index lists fourteen chapters\nthird count, appendix excluded", note: "scope" });
-  await assert.rejects(act(runId, "member-2", { action: "confirm-solved", text: "agreed" }), new RegExp(`the pending answer cites amended F${f3.id}; it cannot be validated`));
+  await assert.rejects(act(runId, "member-2", { action: "confirm-solved", text: "agreed" }), new RegExp(`the pending answer cites amended F${f3.id}; wait for it to be re-pinned`));
   solved.checkSolved(run, ctxStub);
-  assert.equal(run.solved, undefined, "the proposal citing the amended finding was withdrawn");
-  assert.match(fs.readFileSync(path.join(hordeDir, "BOARD.md"), "utf8"), new RegExp(`withdrawn: it cites amended F${f3.id}`));
+  assert.equal(run.solved?.member, "member-1", "the proposal citing the amended finding was re-pinned, not withdrawn");
+  assert.notEqual(run.solved.revision, beforeRepin, "the re-pin bumps the revision");
+  assert.match(fs.readFileSync(path.join(hordeDir, "BOARD.md"), "utf8"), /re-pinned to the current revisions/);
 
   // A contest naming open ideas reopens the proposal once they close.
   assert.deepEqual(signals.contestBlockers("missing #12, #14 and (#3); see #12 again"), [12, 14, 3]);
@@ -247,8 +250,9 @@ const ctxStub = { ui: { notify: () => {} }, hasUI: false };
   assert.match(fs.readFileSync(path.join(runDir, "ANSWER.md"), "utf8"), new RegExp(`Status: re-opened: contest blockers #${a.id}, #${b.id} closed; awaiting validation`));
   solved.checkSolved(run, ctxStub);
   assert.equal(run.solved?.revision, reopened.revision, "the parent adopts the reopened proposal under its new revision");
-  await act(runId, "member-3", { action: "confirm-solved", text: "fourteen it is", revision: reopened.revision });
-  assert.equal(signals.readSolvedState(runDir).confirm.member, "member-3");
+  // member-2 validates: it authored the superseded F4, not the cited F5, so it is independent of the answer (#144).
+  await act(runId, "member-2", { action: "confirm-solved", text: "fourteen it is", revision: reopened.revision });
+  assert.equal(signals.readSolvedState(runDir).confirm.member, "member-2");
 
   // A contested proposal whose cited finding changed while its blockers closed is not reopened.
   const c = (await ideas.addIdea(hordeDir, "member-4", "check the colophon page count")).idea;
@@ -292,7 +296,7 @@ const ctxStub = { ui: { notify: () => {} }, hasUI: false };
   const run = fakeRun(runId, runDir, { verifier: "member-3", scopedReviews: state(runId).reviews, findings: findings.listFindingsForRun(hordeDir, runId), ideas: ideas.listIdeas(hordeDir) });
   for (const member of run.members) { member.status = "done"; member.endCause = "completed"; member.finalText = "All work is verified."; }
   const summary = prompt.summaryMarkdown(run);
-  assert.match(summary, /## member-3: done\n\n[^\n]*\n0 findings filed, 2 independently reviewed \(scoped: 1 full, 1 with unchecked scope\)/);
+  assert.match(summary, /## member-3: done\n\n[^\n]*\n0 findings filed, reviewed 2 findings by others \(scoped: 1 full, 1 with unchecked scope\)/);
   assert.match(summary, /verifier coverage from review records: 2 of 2 other members' current findings reviewed, 1 at full scope\n/);
   const later = await fileFinding(runId, "member-2", "Figure 12 caption names the wrong artist\nchecked the credits", { importance: "critical" });
   const member3 = run.members[2];

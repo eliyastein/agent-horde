@@ -104,6 +104,16 @@ await command("member-3", { action: "review", target: revised.id, revision: revi
 await command("member-3", { action: "resolve", target: challenge.id, refs: [good.id], text: "independent retest passed" });
 assert.deepEqual(report.loadCollaborationReport(hordeDir, runId).acceptedArtifacts, [artifact.id]);
 
+// #150 item 7: citing a V# review where an E# is wanted is accepted and resolved to the evidence
+// the review rests on, instead of being rejected into a restate-the-E# retry.
+{
+  const supporting = collab.collaborationState(hordeDir, runId).reviews.find((r) => r.target === revised.id && r.verdict === "supports");
+  assert.ok(supporting && supporting.evidence.includes(good.id), "the supporting review rests on the good evidence");
+  await command("member-2", { action: "message", target: revised.id, to: "member-1", kind: "question", text: "confirm via the supporting review", refs: [supporting.id] });
+  const stored = collab.collaborationState(hordeDir, runId).messages.find((m) => m.text === "confirm via the supporting review");
+  assert.deepEqual(stored.evidence, [good.id], "the V# ref resolved to its evidence E#, not stored as the review id");
+}
+
 // Exact-scope review and cross-owner evidence; source checks cannot accept a runnable artifact.
 const f = (await findings.addFinding(hordeDir, runId, "member-1", "local layout AND a live site", { ideaId: i.id, support: "sourced" })).finding;
 const fi = await inspect("member-2", `F${f.id}`);

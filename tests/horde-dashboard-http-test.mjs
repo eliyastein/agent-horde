@@ -44,7 +44,7 @@ const expectHtml = async (path, ...needles) => {
 
 // The footer names the package version and, in a checkout, links the commit.
 const PKG = JSON.parse(fs.readFileSync(new URL("../package.json", import.meta.url), "utf8"));
-const FOOTER = new RegExp(`<footer>agent-horde ${PKG.version.replaceAll(".", "\\.")}( at <a href="https://github\\.com/eliyastein/agent-horde/commit/[0-9a-f]{7,40}">[0-9a-f]{7,40}(-dirty)?</a>)?</footer></body>`);
+const FOOTER = new RegExp(`<footer><a href="https://agent-horde\\.dev">agent-horde</a> ${PKG.version.replaceAll(".", "\\.")}( at <a href="https://github\\.com/eliyastein/agent-horde/commit/[0-9a-f]{7,40}">[0-9a-f]{7,40}(-dirty)?</a>)?</footer></body>`);
 const sessions = data.listRunSessions(source, RUN);
 const file = sessions.files[0].name;
 await expectHtml("/", RUN, "20260913-010151", "finished", "evaluate the implementation");

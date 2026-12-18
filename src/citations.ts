@@ -1,7 +1,11 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
+import { lateBoardPosts, listBoard } from "./ledger/board.js";
 import { clusterFindings } from "./ledger/clusters.js";
 import { loadCollaborationReport } from "./collaboration-report.js";
+import { citedDataFiles, FILE_EXT, fileNamedUnder } from "./citation-paths.js";
+
+export { citedDataFiles };
 import { collaborationState } from "./ledger/collaboration.js";
 import type { ArtifactRecord, CollaborationState } from "./ledger/collaboration.js";
 import { findingReviewState, findingRevision } from "./ledger/findings.js";
@@ -14,93 +18,6 @@ import type { HordeRun } from "./run/types.js";
 function artifactReferences(text: string): string[] {
   return [...text.matchAll(/(?:\.tmp\/horde\/[^\s`)'"]+|\.horde\/runs\/[^\s`)'"]+)/g)]
     .map((match) => (match[0] ?? "").replace(/[.,;:]+$/, ""));
-}
-
-/** File extensions that make a token a plausible path rather than prose. */
-const FILE_EXT =
-  /[\w-]+\.(?:tsv|csv|json|jsonl|ndjson|md|txt|log|ya?ml|xml|html?|pdf|png|jpe?g|gif|svg|db|sqlite|pcap|har|py|js|mjs|cjs|ts|tsx|jsx|sh|bash|zsh|go|rs|c|h|cc|cpp|java|rb|php|lua|r|jl|pl|toml|ini|cfg|conf|env|lock|zip|tar|gz)$/i;
-
-/**
- * Data-file extensions a member writes and cites by name. A bare filename or a
- * non-rooted path is existence-checked only with one of these, so the target
- * site's source (a `.php`/`.js` path the finding discusses) is not flagged as a
- * missing local artifact. Source artifacts a member does write are cited under a
- * run root and caught by that branch regardless of extension.
- */
-const DATA_EXT =
-  /\.(?:tsv|csv|json|jsonl|ndjson|md|txt|out|log|ya?ml|xml|har|pcap|db|sqlite|pdf|png|jpe?g|gif|svg)$/i;
-
-/** Path roots that are worth checking even without a file extension. */
-const RUN_ROOT = /^(?:\.horde|\.tmp|runs|artifacts)(?:[/-]|$)/;
-
-/**
- * A path with a date or placeholder slot (`logs/gate-YYYY-MM-DD.jsonl`, `out/<id>.json`,
- * `%Y%m%d.log`) names a pattern the code writes, not one file that must exist.
- */
-const PATH_TEMPLATE = /(?:^|[^A-Za-z])(?:YYYY|YYYYMMDD|yyyy|yyyymmdd)(?:[^A-Za-z]|$)|<[^<>]+>|%[YmdHMS]/;
-
-/** Host-anchored references such as docs.example.com/page are URLs, not local paths. */
-const HOST_PATH = /^(?:[a-z0-9-]+\.)+[a-z]{2,}\//i;
-
-/**
- * File paths and bare data-file names cited in prose, for the finalize existence
- * check. Broader than `artifactReferences` (which gates finding citations to the
- * two run roots): this also catches relative paths and bare filenames like
- * `indicators.tsv`, so a cited file that was never written is flagged.
- *
- * Deliberately conservative about what counts as a path. A token qualifies only
- * when it carries a file extension or starts at a known run root. Prose slashes
- * (`AND/OR`, `input/output`, `tokens/second`), ratios (`2/3`), host paths
- * (`docs.example.com/x`), and `owner/repo` slugs are skipped, because they made
- * the warning block mostly false positives.
- */
-export function citedDataFiles(text: string): string[] {
-  const out = new Set<string>();
-  const consider = (raw: string, followedBy = ""): void => {
-    // A brace expansion (`member-{1..6}/`) or a shell variable (`$RUN`) is not a
-    // literal file to existence-check; the match is a truncated glob prefix.
-    if (followedBy.startsWith("{")) return;
-    const ref = raw.replace(/[.,;:]+$/, "").replace(/^\.\//, "");
-    if (ref === "") return;
-    if (ref.startsWith("/") || /^[a-z][a-z0-9+.-]*:\/\//i.test(ref)) return;
-    if (/[{}*$]/.test(ref)) return;
-    if (PATH_TEMPLATE.test(ref)) return;
-    if (HOST_PATH.test(ref)) return;
-    const isRooted = RUN_ROOT.test(ref);
-    // Under a run root, any extension is a member artifact worth checking. Off a
-    // run root, only a data-file extension is; a bare or non-rooted source path is
-    // almost always the target's code the finding is about, not a local artifact.
-    if (!isRooted && !DATA_EXT.test(ref)) return;
-    out.add(ref);
-  };
-  for (const match of text.matchAll(/`([^`\s]+)`/g)) consider(match[1] ?? "");
-  // A match never starts inside a hyphenated word: `/standalone-client-gate/logs` is one URL path,
-  // not a relative `client-gate/logs` with its leading slash cut off.
-  for (const match of text.matchAll(/(?<![\w:/.-])(?:\.{1,2}\/)?[\w.-]+(?:\/[\w.-]+)+(?:\.[A-Za-z0-9]{1,6})?/g)) {
-    consider(match[0] ?? "", text[(match.index ?? 0) + match[0].length] ?? "");
-  }
-  for (const match of text.matchAll(/(?<![\w/.-])([\w-]+\.[A-Za-z0-9]{1,6})\b/g)) consider(match[1] ?? "");
-  return [...out];
-}
-
-/** Trees a basename search never descends into: run data, dependencies and version control. */
-const UNSEARCHED_DIRS = new Set([".horde", "node_modules", ".git"]);
-
-/** Bounded search for a file by name under a directory; artifact dirs and source trees are shallow. */
-function fileNamedUnder(dir: string, name: string, depth = 6): boolean {
-  let entries: fs.Dirent[];
-  try {
-    entries = fs.readdirSync(dir, { withFileTypes: true });
-  } catch {
-    return false;
-  }
-  for (const entry of entries) {
-    if (entry.isFile() && entry.name === name) return true;
-    if (entry.isDirectory() && depth > 0 && !UNSEARCHED_DIRS.has(entry.name) && fileNamedUnder(path.join(dir, entry.name), name, depth - 1)) {
-      return true;
-    }
-  }
-  return false;
 }
 
 /**
@@ -127,6 +44,19 @@ function citedFileMissing(run: HordeRun, ref: string, baseDir?: string): boolean
   }
   const base = ref.replace(/^\.\//, "").split("/").pop() ?? ref;
   return !fileNamedUnder(run.runDir, base) && !fileNamedUnder(run.cwd, base);
+}
+
+/**
+ * The paths a cited artifact reference names. A shell brace list (`dir/{a.ts,b.html}`) names one
+ * file per item, so each is checked on its own rather than the literal braces. A reference with any
+ * other brace form (a range, nesting) is shorthand, not a path, and names nothing to check.
+ */
+export function artifactRefPaths(ref: string): string[] {
+  if (!/[{}]/.test(ref)) return [ref];
+  const list = /^([^{}]*)\{([^{}]*,[^{}]*)\}([^{}]*)$/.exec(ref);
+  if (!list) return [];
+  const [, head = "", items = "", tail = ""] = list;
+  return items.split(",").map((item) => item.trim()).filter(Boolean).map((item) => `${head}${item}${tail}`);
 }
 
 export function resourceCitations(text: string): number[] {
@@ -157,6 +87,19 @@ export function validateFindingResourceCitations(
   }
 }
 
+/**
+ * Resource ids a citation may name: the ones this run touched, unioned with every resource in the
+ * registry. A resource carried from an earlier run is cited by id without being touched again, so
+ * resolving a citation against the touched subset alone reports a present resource as missing (#172
+ * sibling). The registry is a superset of the touched set when the run dir is known; the passed
+ * subset is the fallback for a caller with no registry (a unit fixture).
+ */
+function knownResourceIds(run: HordeRun, resources: ResourceEntry[]): Set<number> {
+  const ids = new Set(resources.map((resource) => resource.id));
+  if (run.hordeDir) for (const resource of listResources(run.hordeDir)) ids.add(resource.id);
+  return ids;
+}
+
 export function reportConsistencyWarnings(
   run: HordeRun,
   findings: FindingEntry[],
@@ -164,7 +107,7 @@ export function reportConsistencyWarnings(
   resources: ResourceEntry[],
 ): string[] {
   const warnings = new Set<string>();
-  const resourceIds = new Set(resources.map((resource) => resource.id));
+  const resourceIds = knownResourceIds(run, resources);
   for (const finding of findings) {
     if (!finding.concern) warnings.add(`F${finding.id} has no concern metadata; cluster placement is heuristic`);
     if (!finding.support) warnings.add(`F${finding.id} has no support label`);
@@ -178,7 +121,9 @@ export function reportConsistencyWarnings(
       // An unexpanded placeholder such as .horde/runs/$RUN/... is a member typo,
       // not a real path; existence-checking it only produces noise.
       if (ref.includes("$")) continue;
-      if (!fs.existsSync(path.resolve(run.cwd, ref))) warnings.add(`F${finding.id} artifact path is missing: ${ref}`);
+      for (const file of artifactRefPaths(ref)) {
+        if (!fs.existsSync(path.resolve(run.cwd, file))) warnings.add(`F${finding.id} artifact path is missing: ${file}`);
+      }
     }
     for (const id of cited) if (!resourceIds.has(id)) warnings.add(`F${finding.id} cites missing resource R${id}`);
   }
@@ -210,8 +155,40 @@ export function reportConsistencyWarnings(
       }
     }
   }
+  // A board post after the last finding that introduces an unrecorded result is preserved in the
+  // report but not in the finding ledger the next session reads. Flag only that: a post that cites
+  // any ledger record (V/Q/E/F/T/A/I/R# or an idea #n) or is a solve-lifecycle note is narration of
+  // recorded work, not an orphaned result (#94 item 6; the suppression is #117).
+  for (const post of lateBoardPosts(run.hordeDir, run.id, findings)) {
+    if (RECORD_REFERENCE.test(post.text) || SOLVE_LIFECYCLE_NOTE.test(post.text)) continue;
+    warnings.add(
+      `board post by ${post.author} after the last finding is in the report but not the finding ledger; convert it to a finding or disregard it`,
+    );
+  }
+  for (const post of listBoard(run.hordeDir)) {
+    if (post.runId !== run.id || !/^member-\d+$/.test(post.author)) continue;
+    if (CODE_COVERAGE_CLAIM.test(post.text)) {
+      warnings.add(
+        `board post by ${post.author} claims complete coverage; coverage is derived at finalize, so treat the claim as unverified prose, not a settled count`,
+      );
+    }
+  }
   return [...warnings];
 }
+
+/** A member board post asserting its own review coverage is complete; the report derives coverage itself. */
+const CODE_COVERAGE_CLAIM =
+  /\b(?:final|complete|full)\s+coverage\b|\b(?:every|all)\s+findings?\s+(?:reviewed|covered|verified)\b/i;
+
+/**
+ * A late post that cites any ledger record - a review/challenge/evidence/finding/fact/artifact/idea
+ * or resource (V/Q/E/F/T/A/I/R#), or an idea by its `#n` shorthand - is narration of recorded work,
+ * not an orphaned result. The warning fires only on a late post with no such reference at all.
+ */
+const RECORD_REFERENCE = /\b[VQEFTAIR]\d+\b|#\d+\b/;
+
+/** The generated board text for a solve, confirmation, or contest: lifecycle coordination, not a result. */
+const SOLVE_LIFECYCLE_NOTE = /^(?:SOLVED proposed by |(?:also )?validated SOLVED:|contested SOLVED:)/;
 
 /** Flag F#/T# ids that a generated artifact cites but that do not exist in the ledger. */
 export function ledgerCitationWarnings(
@@ -237,6 +214,44 @@ const UNREVIEWED_LABEL = /unverified|unreviewed|no (?:independent|current-revisi
 
 /** The acceptance vocabulary for an artifact ACCEPTANCE.md excludes from recommended outputs. */
 const UNACCEPTED_LABEL = /not (?:yet )?accepted|unaccepted|pending|unreviewed|not (?:independently )?reviewed|excluded|superseded/i;
+
+/** A claim that a runnable step was not executed, or that there is no proof it was. */
+const NEGATIVE_EXECUTION_CLAIM = [
+  /\b(?:never|not|has(?:\s+not| ?n't)|have(?:\s+not| ?n't)|was(?:\s+not| ?n't)|were(?:\s+not| ?n't)|is(?:\s+not| ?n't)|are(?:\s+not| ?n't))\b[^.!?\n]{0,40}\b(?:executed|execution|run|ran|invoked|attempted)\b/i,
+  /\bno\b[^.!?\n]{0,40}\b(?:proof|evidence|record)\b[^.!?\n]{0,40}\b(?:executed|execution|run|ran|invoked|attempted)\b/i,
+  /\bno\b[^.!?\n]{0,20}\bseed\s+proof\b/i,
+];
+
+/** An explicit label that a step was deliberately not attempted, not asserted as a defect. */
+const NOT_ATTEMPTED_LABEL = /\bnot attempted\b|\bno attempt (?:was )?made\b|\bdid ?n(?:ot|'t) attempt\b/i;
+
+/**
+ * An environment block: the step could not run because a prerequisite was absent (a missing
+ * binary, dependency or runtime, or a `command not found`). That is an infrastructure note, not an
+ * un-executed-from-absence defect, so it clears the negative-execution claim like a deliberate
+ * "not attempted" label does (#127).
+ */
+const ENV_BLOCKED_LABEL =
+  /\bcommand not found\b|\benv[- ]blocked\b|\bnot installed\b|\b(?:dependenc(?:y|ies)|prerequisites?|binar(?:y|ies)|runtime|toolchain)\b[^.!?\n]{0,40}\b(?:absent|missing|unavailable|not installed)\b|\b(?:absent|missing|unavailable)\b[^.!?\n]{0,40}\b(?:dependenc(?:y|ies)|prerequisites?|binar(?:y|ies)|runtime|toolchain|command)\b/i;
+
+/** A recorded attempt: an exit or return status names a real invocation the claim can stand on. */
+const ATTEMPT_RECORD = /\bexit(?:ed)?(?:\s+(?:with\s+)?(?:status|code))?\s+\d+\b|\bexit\s+(?:status|code)\b|\breturn(?:ed)?\s+(?:code\s+)?\d+\b/i;
+
+/**
+ * A deliverable must not report a runnable step as un-executed from the mere absence of a record.
+ * A negative execution claim carries either a recorded attempt (command and exit status) or an
+ * explicit "not attempted" label in its own paragraph; an unsupported negative treats the absence
+ * of a record as proof of non-execution, a different and false claim, and is flagged (#125).
+ */
+function executionClaimWarnings(label: string, text: string): string[] {
+  const claims = (paragraph: string) => NEGATIVE_EXECUTION_CLAIM.some((pattern) => pattern.test(paragraph));
+  const unsupported = text
+    .split(/\n\s*\n/)
+    .some((paragraph) => claims(paragraph) && !NOT_ATTEMPTED_LABEL.test(paragraph) && !ENV_BLOCKED_LABEL.test(paragraph) && !ATTEMPT_RECORD.test(paragraph));
+  return unsupported
+    ? [`${label} asserts a step was not executed with no recorded attempt (a command and its exit status) and no "not attempted" label; absence of a record is not proof of non-execution`]
+    : [];
+}
 
 /**
  * True when the text cites the target (F# or A#) and no citing paragraph carries the label. One
@@ -268,13 +283,18 @@ function citationUnits(text: string): string[] {
  * the finding or the artifact is not support for the claim it sits next to. A V# with no review
  * record is left alone: "V8" in prose is an engine, not a citation.
  */
-function reviewCitationWarnings(
-  label: string,
+/** A citation that is objectively wrong, with the token to strike and the label-less reason. */
+export interface CitationIssue {
+  token: string;
+  message: string;
+}
+
+function reviewCitationIssues(
   text: string,
   findings: FindingEntry[],
   { reviews, artifacts }: Pick<CollaborationState, "reviews" | "artifacts">,
-): string[] {
-  const warnings: string[] = [];
+): CitationIssue[] {
+  const issues: CitationIssue[] = [];
   for (const paragraph of citationUnits(text)) {
     const citedFindings = [...new Set([...paragraph.matchAll(/\bF(\d+)\b/g)].map((match) => `F${match[1]}`))];
     const targets = new Set([...citedFindings, ...[...paragraph.matchAll(/\bA(\d+)\b/g)].map((match) => `A${match[1]}`)]);
@@ -286,17 +306,26 @@ function reviewCitationWarnings(
       const review = reviews.find((entry) => entry.id === id);
       if (!review) continue;
       if (!targets.has(review.target)) {
-        warnings.push(`${label} cites ${id} next to ${cited.join(", ")}, but ${id} reviews ${review.target}`);
+        issues.push({ token: id, message: `cites ${id} next to ${cited.join(", ")}, but ${id} reviews ${review.target}` });
         continue;
       }
       const finding = findings.find((entry) => `F${entry.id}` === review.target);
       const artifact = artifacts.find((entry) => entry.id === review.target);
       if ((finding && review.revision !== findingRevision(finding)) || (artifact && review.revision !== artifact.hash)) {
-        warnings.push(`${label} cites ${id} for ${review.target}, but it reviewed an earlier revision; the current revision has no such review`);
+        issues.push({ token: id, message: `cites ${id} for ${review.target}, but it reviewed an earlier revision; the current revision has no such review` });
       }
     }
   }
-  return warnings;
+  return issues;
+}
+
+function reviewCitationWarnings(
+  label: string,
+  text: string,
+  findings: FindingEntry[],
+  state: Pick<CollaborationState, "reviews" | "artifacts">,
+): string[] {
+  return reviewCitationIssues(text, findings, state).map((issue) => `${label} ${issue.message}`);
 }
 
 export function generatedArtifactWarnings(
@@ -307,7 +336,7 @@ export function generatedArtifactWarnings(
   findings: FindingEntry[] = [],
 ): string[] {
   const warnings: string[] = [];
-  const known = new Set(resources.map((resource) => resource.id));
+  const known = knownResourceIds(run, resources);
   for (const id of resourceCitations(text)) {
     if (!known.has(id)) warnings.push(`${label} cites missing resource R${id}`);
   }
@@ -339,8 +368,67 @@ export function generatedArtifactWarnings(
         "without saying so in the citing paragraph",
     );
   }
+  warnings.push(...executionClaimWarnings(label, text));
   warnings.push(...reviewCitationWarnings(label, text, findings, state));
   return [...new Set(warnings)];
+}
+
+const REGEX_META = /[.*+?^${}()|[\]\\]/g;
+function escapeRegExp(value: string): string {
+  return value.replace(REGEX_META, "\\$&");
+}
+
+/**
+ * Citations in a generated artifact that are objectively wrong, not merely weak: a missing
+ * resource, a path that does not exist, or a V# whose review is of a different target or an
+ * earlier revision. These are struck from the deliverable rather than carried as an advisory.
+ */
+export function blockingCitations(
+  run: HordeRun,
+  text: string,
+  resources: ResourceEntry[],
+  findings: FindingEntry[] = [],
+): CitationIssue[] {
+  const issues: CitationIssue[] = [];
+  const known = knownResourceIds(run, resources);
+  for (const id of resourceCitations(text)) {
+    if (!known.has(id)) issues.push({ token: `R${id}`, message: `cites missing resource R${id}` });
+  }
+  for (const ref of citedDataFiles(text)) {
+    if (citedFileMissing(run, ref, run.runDir)) issues.push({ token: ref, message: `cites a path that does not exist: ${ref}` });
+  }
+  const report = run.hordeDir && run.id ? loadCollaborationReport(run.hordeDir, run.id) : undefined;
+  const state = report?.state ?? { reviews: [], messages: [], artifacts: [] as ArtifactRecord[] };
+  issues.push(...reviewCitationIssues(text, findings, state));
+  return [...new Map(issues.map((issue) => [`${issue.token}|${issue.message}`, issue])).values()];
+}
+
+/**
+ * Remove each offending citation token from generated prose, replacing it with a neutral marker
+ * that carries no id or path, so recomputing the warnings over the result does not re-flag it.
+ */
+export function stripCitations(text: string, tokens: string[]): { text: string; removed: string[] } {
+  let out = text;
+  const removed: string[] = [];
+  for (const token of new Set(tokens)) {
+    const pattern = /^[VR]\d+$/.test(token) ? new RegExp(`\\b${token}\\b`, "g") : new RegExp(escapeRegExp(token), "g");
+    const replaced = out.replace(pattern, "[citation removed]");
+    if (replaced !== out) {
+      removed.push(token);
+      out = replaced;
+    }
+  }
+  return { text: out, removed };
+}
+
+/**
+ * The blocking citations whose token is safe to excise from prose: an unambiguous id (V#, R#). A
+ * path is excluded because a cited filename is as often a topical reference to an external file
+ * (`ads.txt`, `sellers.json`) as a claim that a local artifact exists; striking it corrupts the
+ * sentence, so a bad path is surfaced as an advisory rather than removed.
+ */
+export function strippableCitations(issues: CitationIssue[]): CitationIssue[] {
+  return issues.filter((issue) => /^[VR]\d+$/.test(issue.token));
 }
 
 /**

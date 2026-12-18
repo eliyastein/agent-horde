@@ -3,14 +3,17 @@ import * as path from "node:path";
 import { createHash } from "node:crypto";
 import { fileURLToPath } from "node:url";
 import type { ExtensionCommandContext } from "@earendil-works/pi-coding-agent";
-import type { HordeRunArgs } from "../args.js";
+import { MAX_MEMBERS } from "../args.js";
+import type { DashboardOption, HordeRunArgs } from "../args.js";
 import { appendRunHeading } from "../ledger/board.js";
+import { hordePaths } from "../ledger/files.js";
 import { listFacts } from "../ledger/facts.js";
 import { ensureFindingIds } from "../ledger/findings.js";
 import { claimIdea, listIdeas, seedPlan } from "../ledger/ideas.js";
 import { newMemberState } from "../member.js";
 import type { SiblingHorde } from "../member.js";
 import { VERIFIER_ROLE, memberSystemPrompt, taskMarkdown } from "../prompt.js";
+import { repairFloors, repairTurnCap } from "./repair.js";
 import type { HordeRun } from "./types.js";
 
 /** Where one horde of a swarm runs and what it was given. */
@@ -95,6 +98,7 @@ export function createRun(
     taskMarkdown({
       id, prompt, count, model, thinkingLevel: ctx.thinkingLevel, startedAt, verifier, untilStop: parsed.untilStop,
       budget: parsed.budget, contextCap: parsed.contextCap, swarm,
+      repairCaps: { ...repairFloors(), turns: repairTurnCap() },
     }),
     "utf-8",
   );
@@ -104,7 +108,16 @@ export function createRun(
     "utf-8",
   );
   fs.mkdirSync(path.join(runDir, "artifacts"), { recursive: true });
-  writeManifest(runDir, { model, thinking: ctx.thinkingLevel, roles, prompt, swarm });
+  writeManifest(runDir, {
+    model, thinking: ctx.thinkingLevel, roles, prompt, swarm,
+    // Launch options so `--continue` can relaunch with the same dashboard, budget and caps (#106).
+    launch: {
+      ...(parsed.dashboard !== undefined ? { dashboard: parsed.dashboard } : {}),
+      ...(parsed.untilStop ? { untilStop: true } : {}),
+      ...(parsed.budget !== undefined ? { budget: parsed.budget } : {}),
+      ...(parsed.contextCap !== undefined ? { contextCap: parsed.contextCap } : {}),
+    },
+  });
   const run: HordeRun = {
     id, hordeDir, runDir, prompt, count, startedAt,
     horde: spec.horde,
@@ -170,4 +183,67 @@ export async function seedRun(run: HordeRun): Promise<void> {
       // Leave the idea open if the claim fails.
     }
   }
+}
+
+interface ResumeOverrides {
+  dashboard?: DashboardOption | undefined;
+  noVerifier?: boolean | undefined;
+  untilStop?: boolean | undefined;
+  budget?: number | undefined;
+  contextCap?: number | undefined;
+}
+
+/**
+ * Reconstruct launch args from the directory's most recent run so `--continue` relaunches it with
+ * the same prompt and roster. The prior run's ledger stays in place, so the new run's members read
+ * everything filed so far. Swarm runs are not supported yet (#106).
+ */
+export function resumeRunArgs(
+  cwd: string,
+  overrides: ResumeOverrides,
+): { args: HordeRunArgs; planned: boolean } | { error: string } {
+  const runsDir = hordePaths(path.join(cwd, ".horde")).runs;
+  let ids: string[];
+  try {
+    ids = fs.readdirSync(runsDir).filter((name) => /^\d{8}-\d{6}/.test(name)).sort();
+  } catch {
+    return { error: "no previous run in this directory to continue" };
+  }
+  const latest = ids.at(-1);
+  if (latest === undefined) return { error: "no previous run in this directory to continue" };
+  if (/-h\d/.test(latest)) return { error: `the last run (${latest}) was a swarm; --continue does not yet support swarms` };
+  type PersistedLaunch = { dashboard?: DashboardOption; untilStop?: boolean; budget?: number; contextCap?: number };
+  let settings: { prompt?: unknown; roles?: unknown; launch?: PersistedLaunch };
+  try {
+    const manifest = JSON.parse(fs.readFileSync(path.join(runsDir, latest, "MANIFEST.json"), "utf-8")) as { settings?: typeof settings };
+    settings = manifest.settings ?? {};
+  } catch {
+    return { error: `could not read the last run (${latest}) to continue it` };
+  }
+  const prompt = typeof settings.prompt === "string" ? settings.prompt : "";
+  const roles = Array.isArray(settings.roles) ? settings.roles.map(String) : [];
+  if (prompt === "" || roles.length === 0) return { error: `the last run (${latest}) has no recorded prompt to continue` };
+  const count = roles.length;
+  // Hold a resumed roster to the same bounds a fresh launch enforces, in case the manifest was hand-edited or corrupted.
+  if (count < 1 || count > MAX_MEMBERS) return { error: `the last run (${latest}) records an out-of-range member count (${count})` };
+  const verifierPresent = roles.some((role) => role.startsWith("You are the verifier"));
+  const planned = roles.some((role, index) => role !== "" && !(index === count - 1 && verifierPresent));
+  // Inherit the prior run's launch options (dashboard, budget, caps); an explicit flag on `--continue` wins.
+  const prior = settings.launch ?? {};
+  const dashboard = overrides.dashboard !== undefined ? overrides.dashboard : prior.dashboard;
+  const untilStop = overrides.untilStop || prior.untilStop === true;
+  const budget = overrides.budget !== undefined ? overrides.budget : prior.budget;
+  const contextCap = overrides.contextCap !== undefined ? overrides.contextCap : prior.contextCap;
+  const args: HordeRunArgs = {
+    kind: "run",
+    hordes: 1,
+    count,
+    prompt,
+    ...((count >= 3 && !verifierPresent) || overrides.noVerifier ? { noVerifier: true } : {}),
+    ...(dashboard !== undefined ? { dashboard } : {}),
+    ...(untilStop ? { untilStop: true } : {}),
+    ...(budget !== undefined ? { budget } : {}),
+    ...(contextCap !== undefined ? { contextCap } : {}),
+  };
+  return { args, planned };
 }

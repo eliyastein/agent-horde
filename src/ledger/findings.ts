@@ -1,13 +1,13 @@
 import * as fs from "node:fs";
 import { createHash } from "node:crypto";
-import { collaborationState } from "./collaboration.js";
+import { collaborationState, hasUncheckedScope, latestArtifactReviews } from "./collaboration.js";
 import type { ArtifactRecord, PeerMessage, ReviewRecord } from "./collaboration.js";
 import { formatClock } from "../format.js";
 import { RUN_HEADING } from "./board.js";
 import { registerConcern } from "./concerns.js";
-import { appendEntry, hordePaths, neutralizeHeadings, requireText, writeFileAtomic } from "./files.js";
+import { appendEntry, hordePaths, neutralizeHeadings, requireConclusion, requireText, writeFileAtomic } from "./files.js";
 import { withHordeLock } from "./lock.js";
-import { bestTextMatch, stripLeadingId } from "./text-match.js";
+import { bestTextMatch, factAnchors, stripLeadingId } from "./text-match.js";
 
 export async function postFinding(
   hordeDir: string,
@@ -276,6 +276,40 @@ interface AddFindingResult {
   relatedOf?: FindingEntry | undefined;
   /** A newly registered concern resembles an existing one: advisory. */
   concernAdvisory?: string | undefined;
+  /** A finding under a different concern cites the same strong entities: advisory. */
+  overlapAdvisory?: string | undefined;
+}
+
+/** Two strong entities in common is enough signal that two findings may be the same subject. */
+const OVERLAP_MIN_SHARED = 2;
+
+/**
+ * Findings under a *different* concern that cite two or more of the same strong entities (host,
+ * address, URL, hash, bug id, AS number, date) as the draft. Same-concern overlap is already
+ * handled by duplicate detection; this catches the same subject filed under a second concern slug,
+ * so the owner can extend the existing finding instead of splitting the evidence. Superseded
+ * findings are skipped, most-shared first.
+ */
+export function overlappingFindings(
+  draft: FindingDraft,
+  scoped: FindingEntry[],
+): Array<{ id: number; concern: string | undefined; shared: string[] }> {
+  const keys = factAnchors(draft.body);
+  if (keys.size < OVERLAP_MIN_SHARED) return [];
+  const matches = scoped
+    .filter((entry) => entry.supersededBy === undefined)
+    .filter((entry) => !draft.meta.concern || entry.concern !== draft.meta.concern)
+    .map((entry) => ({ id: entry.id, concern: entry.concern, shared: [...factAnchors(entry.body)].filter((k) => keys.has(k)) }))
+    .filter((match) => match.shared.length >= OVERLAP_MIN_SHARED);
+  return matches.sort((a, b) => b.shared.length - a.shared.length);
+}
+
+/** The advisory line for the strongest overlap, or undefined when nothing overlaps. */
+export function overlapAdvisoryFor(draft: FindingDraft, scoped: FindingEntry[]): string | undefined {
+  const top = overlappingFindings(draft, scoped)[0];
+  if (!top) return undefined;
+  const where = top.concern ? ` (concern=${top.concern})` : "";
+  return `F${top.id}${where} already cites ${top.shared.slice(0, 3).join(", ")}; extend it with delta=#F${top.id} or say why this is a distinct finding`;
 }
 
 /** What a new finding is checked and filed with. */
@@ -300,7 +334,14 @@ function readStampedFindings(findingsPath: string): string {
  */
 function outOfRun(all: FindingEntry[], id: number, runId: string, field: string): Error {
   const earlier = all.find((entry) => entry.id === id);
-  if (!earlier) return new Error(`horde: finding F${id} does not exist; ${field} must reference a finding in run ${runId}`);
+  // A carried finding lives in another directory (the project corpus a swarm horde builds on), so it
+  // is absent here rather than present-but-closed; say so instead of "does not exist" (#192).
+  if (!earlier) {
+    return new Error(
+      `horde: finding F${id} is not a finding of run ${runId}; ${field} links findings filed in this run. ` +
+        `If F${id} is carried from an earlier run or the project corpus, name it in this finding's text instead of ${field}`,
+    );
+  }
   return new Error(
     `horde: finding F${id} was filed in earlier run ${earlier.runId} and is closed; ${field} links findings of ` +
       `run ${runId} only. File this as a new finding without ${field} and name F${id} in its text`,
@@ -420,7 +461,7 @@ export async function addFinding(
   meta: FindingMeta = {},
 ): Promise<AddFindingResult> {
   meta = { ...meta, support: normalizeSupport(meta.support) };
-  const raw = stripLeadingId(requireText(text, "finding"));
+  const raw = stripLeadingId(requireConclusion(text, "finding"));
   const body = raw;
   const draft: FindingDraft = { runId, author, body, meta };
   return withHordeLock(hordeDir, author, () => {
@@ -441,7 +482,9 @@ export async function addFinding(
     // A declared delta is new evidence, so it bypasses duplicate detection.
     const duplicate = meta.deltaOf === undefined && meta.supersedes === undefined ? sameRunDuplicate(scoped, draft) : undefined;
     if (duplicate) return corroborate(findingsPath, content, duplicate, author);
-    return { ...appendFinding(findingsPath, content, all, draft), concernAdvisory };
+    const overlapAdvisory =
+      meta.deltaOf === undefined && meta.supersedes === undefined ? overlapAdvisoryFor(draft, scoped) : undefined;
+    return { ...appendFinding(findingsPath, content, all, draft), concernAdvisory, overlapAdvisory };
   });
 }
 
@@ -633,6 +676,41 @@ export function answerCitations(findings: FindingEntry[], text: string, artifact
 }
 
 /**
+ * Members who cannot independently validate an answer because it rests on their own work: the owner
+ * of any artifact the answer names and the author of any live finding it cites. Each maps to the
+ * citations that conflict them, so a refusal can say why. The proposer is gated separately (#144).
+ */
+export function answerConflictedMembers(hordeDir: string, runId: string, text: string): Map<string, string[]> {
+  const conflicted = new Map<string, string[]>();
+  const add = (member: string, ref: string): void => {
+    const refs = conflicted.get(member) ?? [];
+    if (!refs.includes(ref)) refs.push(ref);
+    conflicted.set(member, refs);
+  };
+  for (const finding of listFindingsForRun(hordeDir, runId)) {
+    if (finding.supersededBy === undefined && new RegExp(`\\bF${finding.id}\\b`).test(text)) add(finding.author, `F${finding.id}`);
+  }
+  for (const artifact of collaborationState(hordeDir, runId).artifacts) {
+    if (new RegExp(`\\b${artifact.id}\\b`).test(text)) add(artifact.owner, artifact.id);
+  }
+  return conflicted;
+}
+
+/**
+ * Artifacts an answer names that no member outside `exclude` has reviewed at the current revision.
+ * confirm-solved requires an independent current-revision review of each cited artifact, so an answer
+ * cannot be validated while an artifact it rests on has only been seen by its owner or the answer's
+ * own authors (#144).
+ */
+export function answerArtifactsLackingReview(hordeDir: string, runId: string, text: string, exclude: Set<string>): string[] {
+  const state = collaborationState(hordeDir, runId);
+  return state.artifacts
+    .filter((artifact) => new RegExp(`\\b${artifact.id}\\b`).test(text))
+    .filter((artifact) => !latestArtifactReviews(state, artifact).some((review) => !exclude.has(review.actor)))
+    .map((artifact) => artifact.id);
+}
+
+/**
  * Citations an answer can no longer stand on: findings superseded since it was written, findings
  * amended and artifacts republished since the revisions it pinned. Each ships a stale reading as
  * the result.
@@ -693,6 +771,57 @@ export function answerObjectionFor(
   return answerObjection([...stale, ...alsoStale], omittedFindings(findings, answer.text, answer.findingsMark));
 }
 
+/**
+ * The part of `answerObjectionFor` that withdraws a proposal: its cited evidence changed. A finding
+ * filed after the proposal (an omitted later finding) is not included, because the proposer could
+ * not have named it and a confirmed answer should not be discarded for it; `answerOmittedFor`
+ * surfaces those separately. Undefined when the cited evidence still stands.
+ */
+export function answerStaleFor(
+  hordeDir: string,
+  runId: string,
+  answer: { text: string; cites?: Record<string, string> | undefined; findingsMark?: number | undefined },
+  alsoStale: string[] = [],
+): string | undefined {
+  const findings = listFindingsForRun(hordeDir, runId);
+  const stale = staleAnswerCitations(findings, answer.text, answer.cites, collaborationState(hordeDir, runId).artifacts);
+  return answerObjection([...stale, ...alsoStale], []);
+}
+
+/**
+ * The cited-evidence changes behind a standing proposal, split by consequence. A `superseded`
+ * finding is a real invalidation: the cited result was replaced, so the proposal must be withdrawn
+ * and re-proposed. A `moved` entry (a cited finding amended, or a cited artifact republished) still
+ * names live evidence; the proposal can be re-pinned to the new revision and kept pending for
+ * re-validation rather than discarded (#151 item 4). Each list holds the `answerObjection` clauses.
+ */
+export function answerStaleChanges(
+  hordeDir: string,
+  runId: string,
+  answer: { text: string; cites?: Record<string, string> | undefined },
+): { superseded: string[]; moved: string[] } {
+  const findings = listFindingsForRun(hordeDir, runId);
+  const stale = staleAnswerCitations(findings, answer.text, answer.cites, collaborationState(hordeDir, runId).artifacts);
+  return {
+    superseded: stale.filter((entry) => entry.startsWith("superseded")),
+    moved: stale.filter((entry) => !entry.startsWith("superseded")),
+  };
+}
+
+/** The citations an answer's text names, pinned to the current revisions: the re-pin target. */
+export function repinnedCitations(hordeDir: string, runId: string, text: string): Record<string, string> {
+  return answerCitations(listFindingsForRun(hordeDir, runId), text, collaborationState(hordeDir, runId).artifacts);
+}
+
+/** Live findings filed after the answer was first proposed that its text does not name. */
+export function answerOmittedFor(
+  hordeDir: string,
+  runId: string,
+  answer: { text: string; findingsMark?: number | undefined },
+): string[] {
+  return omittedFindings(listFindingsForRun(hordeDir, runId), answer.text, answer.findingsMark);
+}
+
 /** A body line that reads as a verification note would move the subject boundary the revision hashes. */
 function neutralizeNotes(text: string): string {
   return text.replace(/^((?:Verified|Reviewed) by )/gm, "\\$1");
@@ -721,8 +850,11 @@ export function findingRevision(entry: FindingEntry): string {
 }
 
 interface FindingReviewState {
+  /** Review coverage of the current revision, independent of open-request debt. */
   status: "superseded" | "unreviewed" | "limited" | "full" | "disputed" | "legacy";
   reviews: ReviewRecord[];
+  /** Open blocking requests against the finding: open-request debt, separate from review coverage. An abandoned challenge does not downgrade a covered finding. */
+  openRequests: number;
 }
 
 /** One review classification for reports, acceptance and pending queues. Never infer scope from prose. */
@@ -730,13 +862,14 @@ export function findingReviewState(entry: FindingEntry, reviews: ReviewRecord[] 
   const target = `F${entry.id}`;
   const current = reviews.filter((r) => r.target === target && r.revision === findingRevision(entry) && r.actor !== entry.author);
   const latest = [...new Map(current.map((r) => [r.actor, r])).values()];
+  const openRequests = messages.filter((m) => m.target === target && m.blocking && m.state !== "resolved").length;
   let status: FindingReviewState["status"];
   if (entry.supersededBy !== undefined) status = "superseded";
-  else if (messages.some((m) => m.target === target && m.blocking && m.state !== "resolved") || latest.some((r) => r.verdict === "refutes")) status = "disputed";
-  else if (latest.some((r) => r.verdict === "supports" && !r.unchecked.trim())) status = "full";
+  else if (latest.some((r) => r.verdict === "refutes")) status = "disputed";
+  else if (latest.some((r) => r.verdict === "supports" && !hasUncheckedScope(r.unchecked))) status = "full";
   else if (current.length) status = "limited";
   else status = entry.verifiedBy && !reviews.some((r) => r.target === target) ? "legacy" : "unreviewed";
-  return { status, reviews: current };
+  return { status, reviews: current, openRequests };
 }
 
 /** A disclosed limitation is not a request to repeat the same member's check. */
@@ -744,6 +877,18 @@ export function pendingReviewsForMember(hordeDir: string, runId: string, member:
   const state = collaborationState(hordeDir, runId);
   return unverifiedFindings(hordeDir, runId).filter((finding) => finding.author !== member &&
     !state.reviews.some((r) => r.target === `F${finding.id}` && r.revision === findingRevision(finding) && r.actor === member));
+}
+
+/**
+ * Findings that still await any member's current-revision review: unverified and reviewed by no
+ * non-author member yet. Once other members drain the queue this empties, even if a given member
+ * only reviewed superseded revisions, so the verifier claim-block gate does not fight a stale
+ * queue that other members have already worked through (#142).
+ */
+export function findingsAwaitingReview(hordeDir: string, runId: string): FindingEntry[] {
+  const state = collaborationState(hordeDir, runId);
+  return unverifiedFindings(hordeDir, runId).filter((finding) =>
+    !state.reviews.some((r) => r.target === `F${finding.id}` && r.revision === findingRevision(finding) && r.actor !== finding.author));
 }
 
 /** Current claims without a full independent check, including explicitly disputed ones. */
@@ -771,7 +916,7 @@ export function findingSummaries(hordeDir: string, runId: string): string {
       const corr = entry.corroborators.length > 0 ? ` +${entry.corroborators.join(",")}` : "";
       const check = findingReviewState(entry, state.reviews, state.messages);
       const verified = check.status === "legacy" ? ` verified by ${entry.verifiedBy} (legacy label)` : "";
-      const scoped = ` review=${check.status}` + (check.reviews.length ? ` scoped reviews: ${check.reviews.map((r) => `${r.id} ${r.actor} ${r.verdict}/${r.support}${r.unchecked ? " (limited)" : ""}`).join(", ")}; inspect collaboration for remaining gaps` : "");
+      const scoped = ` review=${check.status}` + (check.reviews.length ? ` scoped reviews: ${check.reviews.map((r) => `${r.id} ${r.actor} ${r.verdict}/${r.support}${hasUncheckedScope(r.unchecked) ? " (limited)" : ""}`).join(", ")}; inspect collaboration for remaining gaps` : "");
       return (
         `F${entry.id}${meta} ${entry.title}${idea}${concern}${delta}${supersedes}` +
         `${supersededBy}${corr}${verified}${scoped}`

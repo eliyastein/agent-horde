@@ -33,11 +33,13 @@ export function buildDiagnosis(run: HordeRun, input: DiagnosisInput): string {
   } else if (run.solvedContested) {
     parts.push("solved proposal contested; no validated answer");
   }
-  const reviews = findings.map((finding) => ({ id: finding.id, status: findingReviewState(finding, input.scopedReviews, input.reviewMessages).status }));
+  const reviews = findings.map((finding) => ({ id: finding.id, ...findingReviewState(finding, input.scopedReviews, input.reviewMessages) }));
   for (const [status, label] of [["unreviewed", "findings without independent review"], ["limited", "finding reviews with limitations"], ["disputed", "disputed findings"]]) {
     const entries = reviews.filter((r) => r.status === status);
     if (entries.length) parts.push(`${label}: ${entries.map((r) => `F${r.id}`).join(", ")}`);
   }
+  const requestDebt = reviews.filter((r) => r.openRequests > 0);
+  if (requestDebt.length) parts.push(`findings with open requests (coverage unaffected): ${requestDebt.map((r) => `F${r.id}`).join(", ")}`);
   if (run.canary === "failed") parts.push(`canary failed (${run.canaryError ?? "no output"})`);
   parts.push(`${findings.length} raw findings in ${distinctFindings} distinct clusters`);
   const stops = deliberateStops(run.members, run.stopLabel);

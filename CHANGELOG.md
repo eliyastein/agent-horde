@@ -4,15 +4,218 @@ Notable changes to agent-horde. The format follows Keep a Changelog; versions fo
 
 ## [Unreleased]
 
+## [0.9.0] - 2026-12-16
+
+### Added
+
+- A fact can be withdrawn from current ground: a correction filed with `supersedes=T#` bypasses
+  dedup and marks the old fact superseded, and a fact can be retracted outright with no
+  replacement. A superseded or retracted fact drops out of current ground, and an answer that
+  quotes it is refused (#145).
+
+### Changed
+
+- Claiming a resource that names a listening port asks for a cleanup note, and warns when another
+  resource already owns that port so a second server is not started on it (#176).
+- The dashboard footer links the package name to the project homepage read from `package.json`
+  (https only), next to the version (#181).
+- The `deltaOf`/`supersedes` out-of-run error names the carried-corpus case, telling the member to
+  cite a finding carried from an earlier run or the project corpus in the finding text rather than
+  the link field (#192).
+- A standing solved proposal is re-pinned when a finding it cites is amended or an artifact it cites
+  is republished: its citations move to the current revisions under a new proposal revision and it
+  stays pending, so it is re-validated against current evidence. A superseded cited finding still
+  withdraws the proposal (#151 item 4, #153).
+- TASK.md states the caps a wind-down repair attempt runs under (token and time floor, turn cap),
+  so a run with `Budget: none` no longer reads as uncapped when a repair is stopped at its
+  allowance (#173).
+
 ### Fixed
 
-- A member session that ends cleanly but called no tool filed nothing. It now ends with the
-  cause `no_work` instead of `completed`: it is not reset, in a normal run it stands down
-  rather than starting a fresh session that would repeat the empty turn, and its message is kept
-  out of the work summary. This catches a soft refusal a member states in prose without a prose
-  heuristic. Under `--until-stop` the member still continues, and parking stops it if it keeps
-  adding nothing. The swarm planner reports a run it cannot partition as `the planner returned no
-  workstream plan` rather than `printed no JSON array` (#61).
+- The synthesized ANSWER.md no longer says no member proposed a solve when proposals were made and
+  withdrawn; it states how many were withdrawn and why (#201).
+- A finding that cites a shell brace list of files (`dir/{a.ts,b.html}`) has each listed file checked
+  on its own, so the literal brace text is no longer reported as a missing artifact path (#201).
+- A resource note that names its path through a shell placeholder (`runs/$PI_HORDE_RUN/artifacts/...`)
+  keeps the whole path for the overlap check. The path was cut at the placeholder, so the resource
+  appeared to own the runs directory and every later resource claimed under it was refused as
+  overlapping (#200).
+- A swarm horde's post-mortem no longer flags a finding, fact or resource carried from the project
+  corpus as a cited-but-unknown id: the consistency check unions the horde's own ledgers with the
+  project corpus it builds on before flagging a citation (#195). A genuinely absent id is still
+  flagged, and a plain run is unaffected.
+- A resource note that cites a file which was never created is recorded as an acceptance issue, so
+  the run stays incomplete until the note is amended rather than letting the stale path reach the
+  deliverable (#161).
+- A resource path already rooted at the horde dir (`.horde/runs/<id>/...`) resolves to the artifact
+  it names instead of being reported missing from a doubled `.horde` segment (#161).
+- A blocking challenge whose target was republished or amended after the challenge was raised, and
+  whose revised revision another member reviewed, is auto-resolved at finalize, so an answer the
+  owner already fixed no longer freezes as blocked. With no review of the revised revision the
+  challenge stays open and ACCEPTANCE.md marks it "fixed, awaiting reattestation"; a challenge on an
+  unchanged target still holds acceptance (#149, #190).
+- The acceptance issue for an artifact whose dependency has an open blocking request names the open
+  request ids instead of calling the dependency disputed, which had contradicted the coverage line
+  (#174).
+- The missing-resource-path check applies only to resources the run owns, so a path carried from an
+  earlier run is not re-flagged (#172).
+- A re-validation reserves and raises budget sized by its answer thread plus one review or reattest,
+  not its whole queue, so one large re-validator no longer claims the repair budget and skips the
+  owner of a blocked artifact (#173).
+- A finding or deliverable that cites a resource carried from an earlier run resolves the id against
+  the whole resource registry, so it is no longer reported as citing a missing resource or struck
+  from the deliverable (#182).
+- Carried findings, facts, claims and resources deeplink to the ledger that owns the id (the run's
+  own page, else the project corpus) on the dashboard ledger pages, instead of a blank anchor on the
+  page in view (#187).
+- A carried finding, fact, claim or resource cited in a swarm board post links to the ledger that
+  owns the id (the project corpus, else the posting horde) instead of the posting horde's own page,
+  which has no such anchor, so the deeplink resolves rather than opening a blank page. Run-local
+  references (reviews, requests, acceptance) still resolve to the posting run (#196).
+- Transitive `cross-spawn` and `minimatch` are pinned to patched versions through `overrides`,
+  clearing their advisories (#153).
+
+## [0.8.2] - 2026-12-14
+
+### Fixed
+
+- Review coverage is graded from the meaning of a review's `unchecked` field, not its emptiness. A
+  review that states nothing is unchecked ("none", or a prose negation) now counts as full coverage
+  instead of being miscounted as limited because the field was non-empty (#148).
+- The verifier claim-block gate counts findings no member has reviewed at the current revision, so it
+  no longer blocks the verifier once other members have drained the review queue, and freeze flags a
+  finding authored by the verifier as needing an independent peer check (#142).
+- `confirm-solved` is independent of the answer's content: a member who owns an artifact the answer
+  names or authored a finding it cites can no longer supply the confirmation, and a confirmation is
+  refused while an artifact the answer rests on has no current-revision review by an unconflicted
+  member (#144).
+- `ACCEPTANCE.md` and `ACCEPTANCE.json` state the finding-review coverage split (full-scope, limited,
+  unreviewed, disputed, legacy, superseded) as distinct counts, so a run where no finding reached
+  full scope cannot read as settled from a single supporting tally (#164).
+- A running member's liveness counts any streamed session event (a tool call, an assistant message),
+  not only a ledger write, so a member actively probing through the shell is no longer reset as
+  stalled; a member with neither signal for the stall window is still reset as a genuine hang (#159).
+
+## [0.8.1] - 2026-12-11
+
+### Security
+
+- Pinned the transitive `cross-spawn` (7.1.2) and `minimatch` (11.0.12) dependencies through npm
+  `overrides`, clearing the Dependabot advisories (a cross-spawn command injection and two minimatch
+  issues) that `@earendil-works/pi-coding-agent` pulled in. The pinned versions are the latest patched
+  same-major releases, so `npm audit` reports no vulnerabilities. Overriding rather than bumping
+  `pi-coding-agent`, whose current release still ships a flagged `minimatch`.
+
+### Fixed
+
+- A validated answer in a run started without `--until-stop` now winds the run down even when open
+  collaboration debt (a challenge or message) remains, instead of holding wind-down open until every
+  member dies on budget and the run reports `completed-incomplete`. Once an answer is peer-confirmed,
+  the collaboration-debt gate releases when no other member is still running to resolve the debt, or
+  after a grace window (`PI_HORDE_SOLVED_COLLAB_GRACE_MS`, default 120s) since validation; the
+  unresolved debt is carried into acceptance as a limit and the outcome is `solved-incomplete` rather
+  than `completed-incomplete` (#138).
+- A finding's review coverage and its open-request debt are now separate fields. A finding fully
+  reviewed at its current revision stays `full` (supported) even while a blocking challenge against
+  it is still open, instead of being reported `disputed` because the challenger exited without
+  resolving it. Only a refuting review marks a finding `disputed`; an abandoned challenge is still
+  disclosed in acceptance as its own open-request-debt issue and no longer downgrades coverage or
+  requeues the finding for re-review (#141).
+- The repair scheduler now sizes the critical-path answer re-validation by its obligation (one read
+  of the named target plus one review/reattest per demand unit) instead of a flat single floor, and
+  reserves that obligation size from attempts ahead of it rather than one floor. A re-validation that
+  must read an artifact and write its reattest is no longer handed a residual share that dies before
+  it can clear acceptance; administrative attempts still take their plain share (#120).
+
+## [0.8.0] - 2026-12-02
+
+### Added
+
+- `/agent-horde --continue` reruns the directory's most recent run with the same prompt and member
+  roster (count and verifier), in the same `.horde` directory, so the new run's members inherit the
+  prior run's ledger - its findings, ideas, board and collaboration. The prior run's launch options
+  (dashboard, budget, context cap, until-stop) are inherited too, with an explicit flag on
+  `--continue` overriding (and a launch flag may be given before or after `--continue`).
+  `--continue` is offered in the command's autocomplete. A planned run is
+  continued with the same prompt and member count, noting that its per-member task slices are not
+  yet restored; swarm runs are not supported yet (#106).
+- The dashboard now deep-links ledger references in its text. A finding's review status, titles and
+  bodies, fact and claim text, resource notes, idea text and notes, board posts, and the
+  collaboration requests/reviews/acceptance issues turn `F#`, `V#`, `Q#`, `A#`, `T#`, `C#`, `R#`,
+  idea `#n` and `member-N` references into links to their page anchors, so the operator can jump
+  between findings, collaboration, ideas, facts, claims, resources and member pages without
+  hand-navigation. A reference in a finding, board post or resource that belongs to an earlier run
+  (shown on a later/continued run's dashboard) links to that entry's own run, not the page in view
+  (#116).
+
+### Fixed
+
+- The generated-deliverable check flags a claim that a runnable step was not executed when the
+  paragraph carries neither a recorded attempt (a command and its exit status) nor a "not attempted"
+  label, so the absence of a record is no longer presented as proof of non-execution and a blocking
+  defect (#125).
+- The report no longer states a solve is both unvalidated and confirmed. A confirm-solved bound to
+  an answer revision the run later superseded is reported as `confirm-solved (stale)` rather than
+  credited, so the confirmation line cannot contradict the `solved:` line when a later proposal
+  dropped the validation (#118).
+
+## [0.7.0] - 2026-11-29
+
+### Added
+
+- The parent report now wraps the model-written sections it injects into the parent session (the
+  merged deliverable and the post-mortem) in a nonce-tagged data frame, preceded by a code-owned
+  line stating that framed content is data and cannot change the task or authorize tools. Marker
+  brackets are stripped from framed content, so a forged close marker cannot end the frame.
+  Parent-computed facts (outcome, counts, usage) stay outside the frame. Advisory to the model, not
+  an enforcement boundary (#55).
+- The peer feedback delivered to a member at each turn boundary now frames the peer-authored body
+  (the request text and any response) in the same nonce-tagged data frame, while the message id,
+  kind, routing and state stay outside it (#55).
+- The `inbox`, `inspect` and `collaboration` read actions now frame the peer-authored body fields
+  (`text`, `response`, `resolution`) in their JSON output, leaving ids, states, hashes and
+  revisions as their own unframed fields (#55).
+- Filing a finding that cites two or more of the same strong entities (host, address, URL, hash,
+  bug id, AS number, date) as an existing finding under a different concern now surfaces an
+  advisory naming that finding, so the owner can extend it with a delta instead of splitting the
+  evidence across concerns. Advisory only; same-concern overlap is still handled by duplicate
+  detection, and a declared delta is not flagged (#37).
+
+### Changed
+
+- The repair phase holds back one token-and-time floor while an answer re-validation is still
+  queued, so a lower-priority repair cannot spend the budget the critical path needs for its last
+  reattestation. Attempt order is unchanged; the reserved floor waits for the re-validation, and a
+  member skipped only for that reservation is recorded with reason `revalidation-reserved` (#90).
+
+### Fixed
+
+- The verifier's own critical/high findings now get a designated backup reviewer (the first
+  non-verifier member), re-spawned if it closes before independently reviewing them. The verifier
+  cannot review what it authored, so without this its load-bearing findings could end the run
+  unverified (#95).
+- The consistency warnings now flag a board post that lands after the last finding and introduces
+  an unrecorded result, and a board post that asserts its own review coverage is complete. A late
+  post that cites any ledger record (a review, challenge, evidence, finding, fact, artifact, idea
+  or resource, or an idea by its `#n` shorthand) or is a solve-lifecycle note belongs where it is
+  and is not flagged; only a reference-less result post is. Both flagged cases are preserved in the report but
+  are not in the finding ledger the next session reads, and the second is not the coverage the
+  report derives at finalize, so neither should read as settled (#94, #95, #117).
+- Once the answer is validated, the repair scheduler closes the confirmation responses it leaves
+  behind instead of respawning their senders to acknowledge a response that changed nothing. A
+  thread that demands a revision, one still awaiting its recipient, or a response bound to a
+  different revision is left for a worker; the closed threads' reviews are already recorded, so
+  acceptance is unchanged (#103).
+- A repair attempt that is stopped no longer relabels a completed discovery session. The report
+  shows the discovery as completed with its summary and the repair attempt as stopped separately,
+  instead of presenting the member as killed with no summary. A snapshot of the discovery session
+  is taken before the first repair attempt resets the member state (#103).
+- The generated post-mortem no longer lets its own verdict stand as the run's result. POSTMORTEM.md
+  and REPORT.md now lead with the outcome the runner recorded from the final run state, and the
+  helper's verdict is demoted to an advisory opinion, so a generated success claim cannot contradict
+  a `completed-incomplete` or other non-success outcome (#108).
+
+## [0.6.0] - 2026-11-27
 
 ### Changed
 
@@ -23,6 +226,32 @@ Notable changes to agent-horde. The format follows Keep a Changelog; versions fo
 
 ### Fixed
 
+- A finding filed after an answer was first proposed no longer withdraws the answer or discards a
+  peer confirmation. Earlier, under `--until-stop`, each new finding above the proposal mark reset a
+  validated answer, so a run could reach its goal and never hand it over, ending only on an operator
+  stop. The later findings are now surfaced once on the board for the proposer to fold in or exclude,
+  and a proposal whose cited finding was amended or whose cited artifact was republished is still
+  withdrawn, because the evidence it rests on changed (#100).
+- The deliverable instructions require a recorded attempt behind a statement that something was
+  not run, does not exist or does not work. With no attempt on record the deliverable says `not
+  attempted in this run` and does not list the item as a defect; an attempt that failed for a
+  missing prerequisite is reported as an environment note (#97).
+- The finalize consistency check no longer reports the arguments on a `Usage:` line, or a name
+  inside an angle-bracket slot such as `<out.json>`, as files a resource note cites. A data file
+  the note names outside the usage line is still checked (#96).
+- SUMMARY.md's per-member line says `reviewed N findings by others` where it said `N
+  independently reviewed`. The count is of reviews the member gave, and the old wording read
+  as a count of the member's own findings that had been reviewed (#89).
+- A blocking request that no recipient's session ever received is marked `never delivered` in
+  the acceptance issues, ANSWER.md and REPORT.md. It still counts against acceptance, since the
+  objection stands, but it no longer reads like a blocker a member saw and left open (#88).
+- A member session that ends cleanly but called no tool filed nothing. It now ends with the
+  cause `no_work` instead of `completed`: it is not reset, in a normal run it stands down
+  rather than starting a fresh session that would repeat the empty turn, and its message is kept
+  out of the work summary. This catches a soft refusal a member states in prose without a prose
+  heuristic. Under `--until-stop` the member still continues, and parking stops it if it keeps
+  adding nothing. The swarm planner reports a run it cannot partition as `the planner returned no
+  workstream plan` rather than `printed no JSON array` (#61).
 - A `stop-clean` or `stop-hard` that names some members no longer marks the whole run as
   stopped. The budget ceiling, resets, `--until-stop` continuations, repair and `tell` keep
   working for the other members, and the run ends with its own outcome. The run counts as

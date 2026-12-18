@@ -1,3 +1,4 @@
+import { envelopePreamble, frameData } from "./envelope.js";
 import { formatCacheHit, formatClock, formatDateTime, formatElapsed, formatTokens, formatUsd, oneLine, taskHash } from "./format.js";
 import type { BoardEntry } from "./ledger/board.js";
 import type { ClaimEntry } from "./ledger/claims.js";
@@ -5,6 +6,7 @@ import type { FindingCluster } from "./ledger/clusters.js";
 import type { FactEntry } from "./ledger/facts.js";
 import { findingReviewState } from "./ledger/findings.js";
 import type { FindingEntry } from "./ledger/findings.js";
+import { hasUncheckedScope } from "./ledger/collaboration.js";
 import type { PeerMessage, ReviewRecord } from "./ledger/collaboration.js";
 import type { Idea } from "./ledger/ideas.js";
 import type { ResourceEntry } from "./ledger/resources.js";
@@ -94,7 +96,7 @@ function memberContribution(
     findings: findings.filter((finding) => finding.author === name).length,
     verified: findings.filter((finding) => finding.verifiedBy === name).length,
     reviewed: current.filter((f) => ownReview(f) !== undefined).length,
-    fullScope: current.filter((f) => !ownReview(f)?.unchecked.trim() && ownReview(f) !== undefined).length,
+    fullScope: current.filter((f) => ownReview(f) !== undefined && !hasUncheckedScope(ownReview(f)?.unchecked)).length,
     unreviewed: current.filter((f) => f.author !== name && ownReview(f) === undefined).map((f) => f.id),
     ideasClosed: ideas.filter((idea) => idea.mark === "x" && idea.owner === name).length,
   };
@@ -157,7 +159,7 @@ Collaboration loop:
   support=tested|reproduced|derived|sourced, refs=[E#], text=observations. Judge unchecked against the
   target's stated claim or criteria: a gap inside them keeps acceptance open until a full review covers it;
   a limit outside them (one engine, no hardened deployment) goes in limits and is recorded on the
-  acceptance, never as a blocker. Empty unchecked means you checked the whole stated scope. A partial
+  acceptance, never as a blocker. Empty unchecked, or "none", means you checked the whole stated scope. A partial
   verdict refutes nothing and opens no challenge: the acceptance names what it left unchecked. Only
   refutes opens a challenge to the owner; send a challenge yourself when a partial check found a defect.
   When the claim holds but the target states a fact wrongly (a line number, a citation, a figure), add
@@ -324,6 +326,14 @@ export function contextCapLine(contextCap: number | undefined): string {
   return `${contextCap} tokens (members compact their context once it passes this size)`;
 }
 
+/** The per-attempt repair caps as TASK.md states them, so a capped repair is not read as unbudgeted. */
+function repairCapsLine(caps: { tokens: number; ms: number; turns: number }): string {
+  return (
+    `Repair caps: each wind-down repair attempt gets at least ${caps.tokens} input+output tokens and ` +
+    `${Math.round(caps.ms / 1000)}s, at most ${caps.turns} turns, and is stopped at its allowance`
+  );
+}
+
 export function taskMarkdown(input: {
   id: string;
   prompt: string;
@@ -337,6 +347,8 @@ export function taskMarkdown(input: {
   budget?: number | undefined;
   /** `--context-cap` in tokens; members compact their context once it passes this size. */
   contextCap?: number | undefined;
+  /** The caps a wind-down repair attempt runs under, which apply with or without a `--budget`. */
+  repairCaps?: { tokens: number; ms: number; turns: number } | undefined;
   /** Set for a horde of a larger swarm: which horde this is and its workstream. */
   swarm?: { id: string; horde: number; hordes: number; slice?: string | undefined } | undefined;
 }): string {
@@ -357,6 +369,7 @@ export function taskMarkdown(input: {
     `Until stop: ${input.untilStop ? "yes (the run continues until stop-clean or stop-hard)" : "no"}`,
     `Budget: ${budget}`,
     `Context cap: ${contextCapLine(input.contextCap)}`,
+    ...(input.repairCaps ? [repairCapsLine(input.repairCaps)] : []),
     ...(swarm ? [`Swarm: ${swarm.id} (horde h${swarm.horde} of ${swarm.hordes})`] : []),
     ...(swarm?.slice ? [`Workstream: ${swarm.slice}`] : []),
     `Task-SHA256: ${taskHash(input.prompt)}`,
@@ -410,6 +423,46 @@ export function parseReportOutcome(content: string): string | undefined {
   return /^- outcome: (\S+)$/m.exec(content)?.[1];
 }
 
+/** Short human gloss for each recorded run outcome, keyed by the code `runOutcome` emits. */
+const OUTCOME_GLOSS: Record<string, string> = {
+  solved: "the goal was proposed solved and validated by another member",
+  "solved-unvalidated": "a member proposed the goal solved but no other member validated it",
+  "solved-incomplete": "the goal was proposed solved while acceptance stayed incomplete",
+  "solved-contested": "a proposed solve was contested and not resolved",
+  completed: "every member finished; no solve was proposed",
+  "completed-incomplete": "every member finished but acceptance stayed incomplete",
+  stagnated: "members were parked after continuation sessions that added nothing",
+  "stopped-clean": "the user stopped the run and members wound down cleanly",
+  "stopped-hard": "the user stopped the run before members wound down",
+  "canary-failed": "the canary member failed and the run did not proceed",
+};
+
+/** The recorded outcome as a one-line headline: the code in bold plus its gloss. */
+export function outcomeHeadline(outcome: string | undefined): string {
+  if (!outcome) return "**unknown** — the runner recorded no final outcome";
+  const gloss = OUTCOME_GLOSS[outcome];
+  return gloss ? `**${outcome}** — ${gloss}` : `**${outcome}**`;
+}
+
+/**
+ * Lead a generated post-mortem with the recorded run outcome as the official verdict, and
+ * demote the helper's own verdict to an advisory opinion. A generated success claim then cannot
+ * stand as the run's result when the recorded outcome says otherwise (#108).
+ */
+export function reconcilePostmortem(prose: string, outcome: string | undefined): string {
+  const demoted = prose.replace(/^#{2,3}[ \t]+verdict\b.*$/im, "## Audit opinion (advisory)");
+  return [
+    "## Verdict",
+    "",
+    outcomeHeadline(outcome),
+    "",
+    "Recorded by the runner from the final run state. The audit below is an automated opinion;" +
+      " where it differs, the recorded outcome stands.",
+    "",
+    demoted.trim(),
+  ].join("\n");
+}
+
 export function statusCounts(
   members: Array<Pick<MemberState, "status">>,
 ): Record<MemberState["status"], number> {
@@ -432,7 +485,7 @@ export function sumUsage(rows: ReadonlyArray<{ turns: number; usage: MemberUsage
   return totals;
 }
 
-/** Run totals over every session each member has had; turns count the current sessions only. */
+/** Run totals over every session each member has had; turns and usage both count every session. */
 /** Share of the budget held back for the wind-down, and the least it is held at, in dollars. */
 const RESERVE_FRACTION = 0.05;
 const RESERVE_FLOOR_USD = 0.05;
@@ -446,7 +499,7 @@ export function budgetReserve(budget: number): number {
 }
 
 export function totalUsage(members: MemberState[]): UsageTotals {
-  return sumUsage(members.map((m) => ({ turns: m.turns, usage: m.lifetime })));
+  return sumUsage(members.map((m) => ({ turns: m.lifetimeTurns ?? m.turns, usage: m.lifetime })));
 }
 
 /** `N turns, X in (Y cached, P% hit) / Z out, $cost`, shared by SUMMARY.md and REPORT.md. */
@@ -468,11 +521,11 @@ function memberSummarySection(
   memberPosts?: Map<string, string>,
 ): string[] {
   const lines = [`## ${m.name}: ${m.status}`, ""];
-  const tokens = `${formatTokens(m.usage.input)} in / ${formatTokens(m.usage.output)} out`;
-  lines.push(`${m.turns} turns, ${m.toolCalls} tool calls, ${tokens}, ${memberElapsed(m, now)}`);
+  const tokens = `${formatTokens(m.lifetime.input)} in / ${formatTokens(m.lifetime.output)} out`;
+  lines.push(`${m.lifetimeTurns ?? m.turns} turns, ${m.lifetimeToolCalls ?? m.toolCalls} tool calls, ${tokens}, ${memberElapsed(m, now)}`);
   if (stats) {
     lines.push(
-      `${stats.findings} findings filed, ${stats.reviewed} independently reviewed (scoped: ${stats.fullScope} full, ` +
+      `${stats.findings} findings filed, reviewed ${stats.reviewed} findings by others (scoped: ${stats.fullScope} full, ` +
         `${stats.reviewed - stats.fullScope} with unchecked scope), ${stats.verified} legacy verification labels, ` +
         `${stats.ideasClosed} claimed idea(s) closed`,
     );
@@ -487,25 +540,37 @@ function memberSummarySection(
   if (resets.length > 0) {
     lines.push(`resets: ${resets.length} (${resets.map((reset) => reset.reason).join("; ")})`);
   }
-  if (m.endCause) {
+  // A later repair attempt that was stopped must not relabel a completed discovery: report the two
+  // separately, using the discovery snapshot taken before the first repair reset.
+  const repairKilled = m.discovery?.endCause === "completed" && m.summaryIncomplete === true;
+  if (repairKilled) {
+    lines.push(`end: completed (discovery); repair attempt stopped${m.repairStopReason ? `: ${m.repairStopReason}` : ""}`);
+  } else if (m.endCause) {
     lines.push(`end: ${m.endCause}${m.partial ? " (partial work kept)" : ""}`);
     if (m.repairStopReason) lines.push(`repair stop: ${m.repairStopReason}`);
   }
-  if (m.summaryIncomplete) {
+  if (m.summaryIncomplete && !repairKilled) {
     lines.push("summary: incomplete (member was stopped before finishing)");
   }
   if (m.endCause === "no_work") {
     lines.push("", "(the member made no tool calls and filed nothing; its message is omitted)", "");
     return lines;
   }
-  if (m.status === "failed" || m.status === "stopped") {
+  if ((m.status === "failed" || m.status === "stopped") && !repairKilled) {
     lines.push(`exit code ${m.exitCode ?? "n/a"}`);
     if (m.error) lines.push("", "```", m.error, "```");
+  }
+  const boardPost = memberPosts?.get(m.name)?.trim();
+  if (repairKilled) {
+    const discovery = m.discovery?.finalText.trim() || "";
+    if (discovery) lines.push("", discovery, "");
+    else if (boardPost) lines.push("", "(discovery summary reconstructed from the member's last board post)", "", boardPost, "");
+    else lines.push("", "(discovery completed; summary unavailable)", "");
+    return lines;
   }
   const final = m.summaryIncomplete
     ? (m.draftText?.trim() || m.finalText.trim())
     : (m.finalText.trim() || m.draftText?.trim() || "");
-  const boardPost = memberPosts?.get(m.name)?.trim();
   // A hard-killed member never finished its summary. Prefer its last board post,
   // which is a complete human-readable statement, over a mid-sentence draft.
   if (m.summaryIncomplete) {
@@ -641,6 +706,25 @@ export function reportText(
   ].join("\n");
 }
 
+/**
+ * The sections of the parent report message. The report body is parent-computed facts (outcome,
+ * counts, usage, the file list) and stays outside the frame. The merged deliverable and the
+ * post-mortem are model-written, so each is wrapped in a nonce-tagged data frame preceded by one
+ * code-owned preamble, so the parent session reads them as data rather than instructions (#55).
+ */
+export function framedReportSections(
+  reportBody: string,
+  run: { deliverable?: string | undefined; postmortem?: string | undefined },
+  nonce: string,
+): string[] {
+  const sections = [reportBody];
+  const framed: string[] = [];
+  if (run.deliverable) framed.push(`## Deliverable\n\n${frameData(run.deliverable, nonce)}`);
+  if (run.postmortem) framed.push(`## Post-mortem\n\n${frameData(run.postmortem, nonce)}`);
+  if (framed.length > 0) sections.push(envelopePreamble(nonce), ...framed);
+  return sections;
+}
+
 export function memberActivity(m: MemberState): string {
   if (m.paused) return "paused";
   if (m.status === "done") {
@@ -701,7 +785,7 @@ export interface RunReportInput extends RunSummaryInput {
   /** Shared resources claimed during the run, with the non-owners whose records cite each one. */
   resources?: ReportResource[] | undefined;
   /** Members credited with validating the proposal, and those who confirmed it after that. */
-  solvedConfirmations?: { credited: string[]; additional: string[] } | undefined;
+  solvedConfirmations?: { credited: string[]; additional: string[]; stale: string[] } | undefined;
   /** Idea creations this run made, and the ones dedup folded into an existing idea. */
   ideaCreations?: { created: number; absorbed: Array<{ id: number; count: number }> } | undefined;
   /** Set when a member reported the goal answered. */
@@ -773,9 +857,14 @@ function artifactDiagnosis(input: RunReportInput): string[] {
       `- solved: ${input.solved.member} proposed the goal answered (${how}): ${oneLine(input.solved.text, 200)}`,
     );
     if (input.solvedConfirmations) {
-      const { credited, additional } = input.solvedConfirmations;
+      const { credited, additional, stale } = input.solvedConfirmations;
       const also = additional.length ? `; also confirmed by ${additional.join(", ")}` : "";
       lines.push(`- confirm-solved: ${credited.length ? `credited ${credited.join(", ")}` : "none credited"}${also}`);
+      if (stale.length) {
+        lines.push(
+          `- confirm-solved (stale): ${stale.join(", ")} confirmed a superseded answer revision; not carried to the current answer`,
+        );
+      }
     }
     lines.push("- answer: ANSWER.md (full answer text in this run directory)");
   } else if (input.solvedContested) {
@@ -814,7 +903,7 @@ function findingDiagnosis(input: RunReportInput): string[] {
   const legacy = input.findings.filter((f) => f.verifiedBy && f.supersededBy === undefined);
   if (legacy.length) lines.push(`- legacy verification labels: ${legacy.length} (historical metadata; superseded by current scoped reviews where present)`);
   if (scoped.length) {
-    lines.push(`- scoped reviews: ${scoped.length} current-revision records across ${new Set(scoped.map((r) => r.target)).size} findings; ${scoped.filter((r) => r.unchecked).length} disclose unchecked assertions`);
+    lines.push(`- scoped reviews: ${scoped.length} current-revision records across ${new Set(scoped.map((r) => r.target)).size} findings; ${scoped.filter((r) => hasUncheckedScope(r.unchecked)).length} disclose unchecked assertions`);
     lines.push(`- scoped methods: ${[...new Set(scoped.map((r) => r.support))].map((s) => `${s}=${scoped.filter((r) => r.support === s).length}`).join(", ")}`);
     lines.push(`- scoped reviewers: ${[...new Set(scoped.map((r) => r.actor))].map((a) => `${a}=${scoped.filter((r) => r.actor === a).length}`).join(", ")}`);
     lines.push(`- findings with scoped checks (see checked/unchecked scope): ${[...new Set(scoped.map((r) => r.target))].join(", ")}`);

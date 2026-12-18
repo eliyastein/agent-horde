@@ -151,5 +151,20 @@ const synonym = await file("member-2", "Partnership\njoint directorship records"
 assert.match(synonym.concernAdvisory, /'marlow-quill-company-overlap' \((marlow, quill|quill, marlow)\)/);
 const reused = await file("member-3", "Second partnership record\nanother filing", { concern: "quill-marlow-partnership" });
 assert.equal(reused.concernAdvisory, undefined, "reusing a registered slug is not re-advised");
+
+// #150 item 10: templated per-family concerns share the generic word `config` and a template
+// definition, differing only by the per-family sample path. The differing path is a hard
+// distinguisher, so the second is not refused as a look-alike of the first.
+await file("member-1", "Dusk config\nb64 blob", {
+  concern: "dusk-config-b64",
+  concernDef: "extractor reproducing samples/dusk/a.json",
+});
+const family = await file("member-2", "Ashfall config\nxor blob", {
+  concern: "ashfall-config-xor",
+  concernDef: "extractor reproducing samples/ashfall/a.json",
+});
+assert.equal(family.finding.concern, "ashfall-config-xor", "a templated sibling concern is accepted, not refused as a look-alike");
+assert.ok(ledger.listConcerns(hordeDir).some((c) => c.slug === "ashfall-config-xor"), "the sibling concern is registered");
+
 fs.rmSync(cwd, { recursive: true, force: true });
 console.log("PASS: horde-concerns-test");

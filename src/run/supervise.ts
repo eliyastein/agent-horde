@@ -116,6 +116,39 @@ export function verificationBacklog(run: HordeRun, member: MemberState): string 
   }
 }
 
+/**
+ * The member that independently reviews the verifier's own findings: the first non-verifier member.
+ * The verifier cannot review what it authored, so without a designated backup its own load-bearing
+ * findings would have no independent reviewer (#95 defect 2).
+ */
+export function backupReviewer(run: HordeRun): string | undefined {
+  if (!run.verifier) return undefined;
+  for (let index = 1; index <= run.count; index++) {
+    const name = `member-${index}`;
+    if (name !== run.verifier) return name;
+  }
+  return undefined;
+}
+
+/**
+ * Symmetric to verificationBacklog: the backup reviewer owes an independent review of the
+ * verifier's own critical/high findings. Routing them to a non-author (and re-spawning the backup
+ * if it closed without doing so) is what keeps the verifier's load-bearing findings from ending
+ * the run unverified. Reuses the "verification backlog" reason so the existing re-spawn prompt and
+ * reset cap apply.
+ */
+export function authorBacklog(run: HordeRun, member: MemberState): string | undefined {
+  if (!run.verifier || member.name !== backupReviewer(run) || member.endCause !== "completed") return undefined;
+  try {
+    const owed = pendingReviewsForMember(run.hordeDir, run.id, member.name)
+      .filter((finding) => finding.author === run.verifier && ["critical", "high"].includes((finding.importance ?? "").toLowerCase()));
+    if (!owed.length) return undefined;
+    return `verification backlog: ${owed.map((finding) => `F${finding.id}`).join(", ")} unreviewed at close`;
+  } catch {
+    return undefined;
+  }
+}
+
 /** Blocking requests addressed to the member that it has not answered and has not been reset for. */
 function owedBlockers(run: HordeRun, member: MemberState): string[] {
   const served = new Set(run.backlogServed ?? []);
@@ -155,6 +188,7 @@ function resetReasonForExit(launch: RunLaunch, member: MemberState): string | un
     : member.resetPending ??
       (RESETTABLE_CAUSES.has(member.endCause ?? "") ? member.endCause : undefined) ??
       verificationBacklog(run, member) ??
+      authorBacklog(run, member) ??
       backlog;
   if (!reason) return run.untilStop && (member.endCause === "completed" || member.endCause === "no_work") ? CONTINUE_REASON : undefined;
   if ((member.resets ?? 0) >= RESET_CAP) {
@@ -371,7 +405,17 @@ async function superviseSessions(launch: RunLaunch, member: MemberState, first: 
 }
 
 /**
- * A running member that has not written a ledger for STALL_MS is drifting or
+ * The last moment a member showed it was alive: a ledger write (its heartbeat) or any streamed
+ * session event (a tool call, an assistant message). A member probing through the shell for
+ * minutes writes no ledger but keeps streaming events, so it is working, not stalled; only a member
+ * with neither for STALL_MS is drifting or hung (#159).
+ */
+export function memberLiveness(heartbeat: number | undefined, lastActivityAt: number | undefined, startedAt: number): number {
+  return Math.max(heartbeat ?? startedAt, lastActivityAt ?? 0);
+}
+
+/**
+ * A running member with no ledger write and no streamed session event for STALL_MS is drifting or
  * hung. Mark it and kill it; the supervise loop turns the kill into a reset.
  */
 function checkStalls(run: HordeRun): void {
@@ -380,10 +424,10 @@ function checkStalls(run: HordeRun): void {
   for (const member of run.members) {
     if (member.status !== "running" || member.paused || member.resetPending) continue;
     if ((member.resets ?? 0) >= RESET_CAP) continue;
-    const last = readHeartbeat(run.runDir, member.name) ?? member.startedAt;
+    const last = memberLiveness(readHeartbeat(run.runDir, member.name), member.lastActivityAt, member.startedAt);
     if (now - last <= STALL_MS) continue;
     const minutes = Math.round((now - last) / 60_000);
-    member.resetPending = `stalled: no ledger write for ${minutes}m`;
+    member.resetPending = `stalled: no activity for ${minutes}m`;
     hardStopMembers(run, [member.name]);
   }
 }

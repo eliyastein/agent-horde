@@ -2,7 +2,8 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 import { randomUUID } from "node:crypto";
 import { inboxFor } from "../tool/inbox.js";
-import type { PeerMessage } from "../ledger/collaboration.js";
+import { collaborationState, openMessages } from "../ledger/collaboration.js";
+import type { CollaborationState, PeerMessage } from "../ledger/collaboration.js";
 import { recordEvent } from "../ledger/events.js";
 import type { EventContext } from "../ledger/events.js";
 import { recordPhase } from "./lifecycle.js";
@@ -129,6 +130,95 @@ export function repairDemand(queue: PeerMessage[]): number {
   return Math.max(1, checks);
 }
 
+/**
+ * The final step of the critical path: a re-validation of the run's answer. While such an attempt
+ * is still queued, one token-and-time floor is held back from the attempts ahead of it, so a
+ * lower-priority repair cannot spend the budget the last reattestation needs to clear acceptance.
+ */
+export function isRevalidation(queue: PeerMessage[]): boolean {
+  return queue.some((m) => m.target === "answer");
+}
+
+/**
+ * Threads the scheduler can close without spawning a worker, once the answer is validated. A
+ * confirmation response binds to the proposal revision it confirms (`responseRevision`), so a
+ * non-blocking response at the validated revision is an acknowledgment awaiting closure, not work:
+ * the review it carried is already recorded in the ledger and closing the thread does not touch
+ * acceptance. A blocking thread (a revision is demanded), a thread still awaiting its recipient's
+ * response, or a response bound to a different revision is left for a worker to handle (#103).
+ */
+export function bookkeepingClosures(
+  state: CollaborationState,
+  solvedRevision: string | undefined,
+): PeerMessage[] {
+  if (!solvedRevision) return [];
+  return openMessages(state).filter(
+    (m) => m.state === "responded" && !m.blocking && m.responseRevision === solvedRevision,
+  );
+}
+
+/**
+ * Resolve the bookkeeping threads a validated answer leaves behind, so the scheduler does not
+ * respawn their senders to acknowledge a response that changed nothing. Skipped on a forced stop,
+ * which retains unresolved debt. Returns the number of threads closed.
+ */
+async function closeConfirmedBookkeeping(phase: RepairPhase): Promise<number> {
+  const { run } = phase.launch;
+  if (!run.solved || !run.solvedValidatedBy || stopReason(phase.launch)) return 0;
+  const closeable = bookkeepingClosures(collaborationState(run.hordeDir, run.id), run.solved.revision);
+  const ctx: EventContext = { hordeDir: run.hordeDir, runId: run.id, actor: "parent", attempt: "scheduler" };
+  for (const m of closeable) {
+    await recordEvent(ctx, "repair-closed", {
+      payload: {
+        transition: {
+          id: m.id,
+          state: "resolved",
+          text: "Closed by the scheduler: a response at the validated answer revision needs no repair worker.",
+        },
+        reason: "answer-confirmed",
+      },
+      parents: [m.id],
+    });
+  }
+  return closeable.length;
+}
+
+/**
+ * Floors to hold back from the attempt about to run so a lower-priority repair cannot leave the
+ * critical path's last reattestation unfunded: the obligation size of a still-queued answer
+ * re-validation (one read plus one review/reattest per demand unit), none when the re-validation is
+ * itself next or none is queued. `next` is the queue about to be funded; `pending` is every queue
+ * still waiting.
+ */
+export function reserveRevalidationFloors(next: PeerMessage[], pending: PeerMessage[][]): number {
+  if (isRevalidation(next)) return 0;
+  const reval = pending.find((queue) => isRevalidation(queue));
+  return reval ? revalidationUnits(reval) : 0;
+}
+
+/**
+ * The critical path inside a re-validator's queue: each answer thread plus one review or reattest
+ * it leads to. The rest of that queue is ordinary repair work paid from its share. Sizing the
+ * obligation by the whole queue let one five-unit re-validator claim 200k of a 320k budget and
+ * reserved 160k for the next, so the owner of a blocked artifact was skipped (#173).
+ */
+export function revalidationUnits(queue: PeerMessage[]): number {
+  const answers = queue.filter((m) => m.target === "answer").length;
+  return Math.min(repairDemand(queue), answers + 1);
+}
+
+/**
+ * The token (or time) target for the attempt about to run. The critical-path answer re-validation is
+ * sized by its obligation - one read of the named target plus one review/reattest per demand unit -
+ * capped by what remains, instead of a residual share a lower-priority queue could dilute below the
+ * work. Every other attempt keeps its plain share. The caller still admits the attempt at a single
+ * floor, so a raised target never skips the critical path when one floor is affordable.
+ */
+export function repairTarget(queue: PeerMessage[], share: number, remaining: number, floor: number, units: number): number {
+  if (!isRevalidation(queue)) return share;
+  return Math.max(share, Math.min(remaining, floor * Math.min(units, revalidationUnits(queue))));
+}
+
 /** The reservation a share is cut from: every pending unit plus up to two correction/recheck turns. */
 function reservedUnits(pendingUnits: number, laterRounds: number): number {
   return Math.max(1, pendingUnits) + Math.min(2, Math.max(0, laterRounds));
@@ -172,6 +262,11 @@ export function repairFloors(): RepairFloors {
   };
 }
 
+/** Turns one repair attempt may take before it is stopped. */
+export function repairTurnCap(): number {
+  return Math.max(1, envNumber("PI_HORDE_REPAIR_TURNS", 40));
+}
+
 /** Demand units a default budget funds at the floor; the overrides name flat totals instead. */
 const FUNDED_UNITS = 6;
 
@@ -196,12 +291,12 @@ export function repairBudget(demands: number[], floors: RepairFloors, rounds: nu
   return {
     tokens: Math.max(0, envNumber("PI_HORDE_REPAIR_TOKENS", floors.tokens * funded)),
     ms: Math.max(0, envNumber("PI_HORDE_REPAIR_MS", floors.ms * funded)),
-    turns: Math.max(1, envNumber("PI_HORDE_REPAIR_TURNS", 40)),
+    turns: repairTurnCap(),
     queued: demands.length,
   };
 }
 
-type SkipReason = "insufficient-budget" | "insufficient-time" | "run-budget";
+type SkipReason = "insufficient-budget" | "insufficient-time" | "run-budget" | "revalidation-reserved";
 
 async function recordSkipped(phase: RepairPhase, pending: MemberState[], reason: SkipReason, detail: Record<string, number>): Promise<void> {
   const { run } = phase.launch;
@@ -252,6 +347,9 @@ async function repairMember(phase: RepairPhase, member: MemberState, ms: number,
   const queue = queueFor(phase, member);
   if (!queue.length || stopReason(launch) || member.stoppedBy !== undefined) return;
   const prior = { turns: member.turns, toolCalls: member.toolCalls, usage: { ...member.usage }, startedAt: member.startedAt };
+  // Snapshot the discovery session before the first repair overwrites it, so a killed repair
+  // attempt does not relabel a completed discovery in the report.
+  member.discovery ??= { finalText: member.finalText, endCause: member.endCause, summaryIncomplete: member.summaryIncomplete };
   resetMemberState(member);
   member.repairs = (member.repairs ?? 0) + 1;
   member.repairStopReason = undefined;
@@ -364,6 +462,9 @@ async function runRepairRounds(launch: RunLaunch, begin: (budget: RepairBudget) 
   if (rounds === 0 || stopReason(launch)) return;
   const phase: RepairPhase = { launch, floors: repairFloors(), stalled: new Map() };
   await scheduleCollaboration(launch, { settleMs: 0, liveOnly: false });
+  // Close the acknowledgments a validated answer leaves behind before sizing the budget, so they
+  // neither fund an attempt nor make their sender eligible for one.
+  await closeConfirmedBookkeeping(phase);
   const budget = repairBudget(eligibleMembers(phase).map((entry) => repairDemand(entry.queue)), phase.floors, rounds);
   if (budget.queued === 0) return;
   const deadline = Date.now() + budget.ms;
@@ -371,6 +472,9 @@ async function runRepairRounds(launch: RunLaunch, begin: (budget: RepairBudget) 
   for (let round = 0; round < rounds; round++) {
     if (exhausted()) return;
     if (round > 0) await scheduleCollaboration(launch, { settleMs: 0, liveOnly: false });
+    // A worker that responded last round may have left a confirmation awaiting closure; close it
+    // here rather than respawn its sender to acknowledge it.
+    if (round > 0) await closeConfirmedBookkeeping(phase);
     // One attempt per member per round, picked in priority order re-read before each attempt:
     // a thread that became blocking during an attempt moves its recipient ahead of the
     // administrative queues that were ordered first at round start.
@@ -388,18 +492,38 @@ async function runRepairRounds(launch: RunLaunch, begin: (budget: RepairBudget) 
         await begin(budget);
         return;
       }
-      const remaining = budget.tokens - (run.repairTokens ?? 0);
+      // Hold back one floor for a still-queued answer re-validation, so an attempt ahead of it
+      // cannot leave the critical path's last reattestation unfunded. When the re-validation is
+      // itself the next attempt, nothing is reserved.
+      const reserveForReval = reserveRevalidationFloors(next.queue, pending.map((entry) => entry.queue));
+      const reserveTokens = reserveForReval * phase.floors.tokens;
+      const reserveMs = reserveForReval * phase.floors.ms;
+      const remaining = budget.tokens - (run.repairTokens ?? 0) - reserveTokens;
       const laterRounds = rounds - round - 1;
-      const tokens = repairAllowance(repairShare(remaining, pendingUnits, laterRounds, units), remaining, phase.floors.tokens);
+      const tokenShare = repairTarget(next.queue, repairShare(remaining, pendingUnits, laterRounds, units), remaining, phase.floors.tokens, units);
+      const tokens = repairAllowance(tokenShare, remaining, phase.floors.tokens);
       if (tokens === undefined) {
+        // When the shortfall is only the reserved floor, skip this lower-priority member and move
+        // on; the reserved budget waits for the re-validation. Otherwise the budget is spent.
+        if (reserveForReval) {
+          await recordSkipped(phase, [next.member], "revalidation-reserved", { remaining, floor: phase.floors.tokens });
+          handed.set(next.member.name, new Map(next.queue.map((m) => [m.id, threadSignature(m)])));
+          continue;
+        }
         await begin(budget);
         await recordSkipped(phase, unserved, "insufficient-budget", { remaining, floor: phase.floors.tokens });
         return;
       }
-      const remainingMs = Math.max(0, deadline - Date.now());
+      const remainingMs = Math.max(0, deadline - Date.now() - reserveMs);
       const fundable = Math.floor(remaining / Math.max(1, phase.floors.tokens));
-      const ms = repairAllowance(repairTimeShare(remainingMs, pendingUnits, laterRounds, fundable, units), remainingMs, phase.floors.ms);
+      const msShare = repairTarget(next.queue, repairTimeShare(remainingMs, pendingUnits, laterRounds, fundable, units), remainingMs, phase.floors.ms, units);
+      const ms = repairAllowance(msShare, remainingMs, phase.floors.ms);
       if (ms === undefined || ms < 1) {
+        if (reserveForReval) {
+          await recordSkipped(phase, [next.member], "revalidation-reserved", { remainingMs, floorMs: phase.floors.ms });
+          handed.set(next.member.name, new Map(next.queue.map((m) => [m.id, threadSignature(m)])));
+          continue;
+        }
         await begin(budget);
         await recordSkipped(phase, unserved, "insufficient-time", { remainingMs, floorMs: phase.floors.ms });
         return;

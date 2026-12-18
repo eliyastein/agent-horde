@@ -320,7 +320,10 @@ from the same actor as an idempotent retry. The parent appends its own lifecycle
   delete files or touch this run's tree are refused. Only the owning run and member may update a
   description.
 - **Solved is two-phase.** `solved` writes the answer to `ANSWER.md` while work continues. A
-  different member validates or refutes it. The parent starts wind-down once the proposal is
+  different member validates or refutes it. An answer (and a `finding`) that is empty, reads as an
+  assistant refusal, or is a bare placeholder (`none`, `tbd`, `n/a`, ...) is refused before it
+  enters validation or review, so a non-answer never consumes a validator's or the verifier's
+  budget; a substantive negative result ("found nothing exploitable because ...") is a valid answer. The parent starts wind-down once the proposal is
   validated and every idea this run created or its members hold is done or ruled out. With no
   other member running, or no validation within `PI_HORDE_SOLVED_CONFIRM_MS`, an uncontested
   proposal commits as `solved-unvalidated`. Findings no other member reproduced hold wind-down

@@ -4,7 +4,7 @@ import { loadCollaborationReport } from "../collaboration-report.js";
 import { openMessages } from "../ledger/collaboration.js";
 import { postBoard } from "../ledger/board.js";
 import { unsettledFactCitations } from "../ledger/facts.js";
-import { answerObjectionFor, unverifiedFindings } from "../ledger/findings.js";
+import { answerObjection, answerOmittedFor, answerStaleChanges, answerStaleFor, repinnedCitations, unverifiedFindings } from "../ledger/findings.js";
 import { listIdeas } from "../ledger/ideas.js";
 import {
   archiveSolved, carryConfirmation, clearCleanStop, clearSolved, contestBlockers, readSolvedState, reopenSolved,
@@ -18,6 +18,15 @@ import { refreshRun, safeNotify } from "./ui.js";
 
 /** How long a SOLVED proposal waits for a second member to validate it before it commits. */
 const SOLVED_CONFIRM_MS = Number(process.env.PI_HORDE_SOLVED_CONFIRM_MS) || 120_000;
+
+/**
+ * How long a validated, non-`--until-stop` answer waits for open collaboration debt (challenges,
+ * messages) to clear before it winds the run down anyway, carrying the unresolved debt into
+ * acceptance as limits. Without this bound an abandoned challenge - one whose requester has
+ * exhausted its budget - holds wind-down open until every member is dead, turning a solved run
+ * into a `completed-incomplete` one that burned its roster (#138).
+ */
+const SOLVED_COLLAB_GRACE_MS = Number(process.env.PI_HORDE_SOLVED_COLLAB_GRACE_MS) || SOLVED_CONFIRM_MS;
 
 const SOLVED_POLL_MS = 3_000;
 
@@ -61,6 +70,7 @@ function adoptProposal(run: HordeRun, proposal: SolvedSignal): void {
   run.solvedCommitted = false;
   run.solvedContested = false;
   run.solvedVerificationNotice = undefined;
+  run.solvedOmittedNoted = undefined;
   void recordLifecycle(run, "solved-proposed", { member: proposal.member, text: oneLine(proposal.text, 200) });
   safeNotify(run, `horde ${run.id}: ${proposal.member} proposed the goal solved`, "info");
   const carried = carriedConfirmation(run, proposal);
@@ -94,6 +104,9 @@ function clearProposal(run: HordeRun, blockers: number[] = []): void {
   run.solvedCommitted = false;
   run.solvedCoverageNotice = undefined;
   run.solvedVerificationNotice = undefined;
+  run.solvedValidatedAt = undefined;
+  run.solvedCollabNotice = undefined;
+  run.solvedOmittedNoted = undefined;
 }
 
 /**
@@ -161,6 +174,57 @@ function withdrawStale(run: HordeRun, proposal: SolvedSignal, reason: string): v
 }
 
 /**
+ * A proposal whose cited findings were amended, or whose cited artifacts were republished, still
+ * names live evidence: re-pin its citations to the current revisions and keep it pending rather
+ * than withdrawing it and forcing the proposer to re-propose by hand (#151 item 4). The re-pin is a
+ * new revision, so a confirmation of the prior one cannot validate it - the proposal must be
+ * re-validated against the current evidence, but it is not discarded. A superseded cited finding is
+ * handled by `withdrawStale` instead, since the result it named was replaced.
+ */
+function repinStale(run: HordeRun, proposal: SolvedSignal, reason: string): void {
+  const cites = repinnedCitations(run.hordeDir, run.id, proposal.text);
+  // Drop the prior revision's confirmation before re-pinning: a new revision needs a fresh
+  // validation, and a lingering confirm would let `confirmSolved` short-circuit as already-validated.
+  clearSolved(run.runDir);
+  const signal = reopenSolved(run.runDir, run.id, { ...proposal, cites }, `re-pinned to current revisions; it ${reason}; awaiting validation`);
+  run.solved = signal;
+  run.solvedConfirmation = undefined;
+  run.solvedValidatedBy = undefined;
+  run.solvedValidatedAt = undefined;
+  run.solvedCommitted = false;
+  run.solvedVerificationNotice = undefined;
+  run.solvedOmittedNoted = undefined;
+  void recordLifecycle(run, "solved-reopened", { member: signal.member, reason: `re-pinned: it ${reason}`, revision: signal.revision });
+  safeNotify(run, `horde ${run.id}: solved proposal re-pinned to current evidence; it ${reason}`, "info");
+  void postBoard(
+    run.hordeDir,
+    "parent",
+    `SOLVED proposal by ${signal.member} re-pinned to the current revisions (it ${reason}); it stands pending re-validation. ` +
+      "Another member: validate with 'horde confirm-solved' or refute it with 'horde contest-solved'.",
+  );
+  refreshRun(run);
+}
+
+/**
+ * A finding filed after the answer was first proposed does not withdraw it; the proposer could not
+ * have named it and a confirmation stands. The members are told once per change so the proposer can
+ * fold it into the answer or exclude it; until then the finalize caveat still names it.
+ */
+function noteOmittedFindings(run: HordeRun, proposal: SolvedSignal): void {
+  const omitted = answerOmittedFor(run.hordeDir, run.id, proposal);
+  const key = omitted.join(",");
+  if (key === (run.solvedOmittedNoted ?? "")) return;
+  run.solvedOmittedNoted = key;
+  if (!omitted.length) return;
+  void postBoard(
+    run.hordeDir,
+    "parent",
+    `SOLVED proposal by ${proposal.member} stands; ${omitted.join(", ")} ${omitted.length === 1 ? "was" : "were"} filed after it. ` +
+      `${proposal.member}: fold ${omitted.length === 1 ? "it" : "them"} into the answer or state why excluded. The answer is not withdrawn for this.`,
+  );
+}
+
+/**
  * A contest that named open ideas as what was missing is answered by their closing: nothing else
  * reopens the vote, so the run ended `solved-contested` with the closed negatives unapplied. The
  * reopened proposal has the same text and citations, so a confirmation it held carries over.
@@ -175,7 +239,7 @@ function reopenContested(run: HordeRun): void {
   // The proposal returns with the citations it pinned when it was made; what went stale or
   // unsettled meanwhile makes it a re-proposal for its author, not a reopening.
   const provisional = unsettledFactCitations(run.hordeDir, contest.proposal.text).map((citation) => `provisional ${citation}`);
-  const why = answerObjectionFor(run.hordeDir, run.id, contest.proposal, provisional);
+  const why = answerStaleFor(run.hordeDir, run.id, contest.proposal, provisional);
   run.solvedContest = undefined;
   if (why) {
     recordWithdrawn(run, contest.proposal, why);
@@ -248,6 +312,42 @@ function verificationPending(run: HordeRun, othersRunning: boolean): boolean {
     );
   }
   return true;
+}
+
+/**
+ * Collaboration debt - open challenges or messages - holds wind-down while a live member could
+ * still clear it. For a validated, non-`--until-stop` answer the hold is bounded: it releases once
+ * the debt is stuck, meaning no other member is running to resolve it or a grace window since
+ * validation has elapsed. The unresolved debt is then carried into acceptance as a limit rather
+ * than holding the run open until the roster dies on budget (#138). An unvalidated proposal, or an
+ * `--until-stop` run (which always has `othersRunning` and banks instead of committing), keeps the
+ * unbounded hold it had before.
+ */
+function collaborationPending(run: HordeRun, validator: string | undefined, othersRunning: boolean): boolean {
+  const collaboration = loadCollaborationReport(run.hordeDir, run.id);
+  const open = collaboration.issues.length + openMessages(collaboration.state).length;
+  if (open === 0) return false;
+  if (!validator || run.untilStop) return true;
+  const since = run.solvedValidatedAt ?? Date.now();
+  const graceElapsed = Date.now() - since >= SOLVED_COLLAB_GRACE_MS;
+  if (othersRunning && !graceElapsed) {
+    if (!run.solvedCollabNotice) {
+      run.solvedCollabNotice = true;
+      safeNotify(
+        run,
+        `horde ${run.id}: solved validated, waiting on ${open} open collaboration request(s)`,
+        "info",
+      );
+      void postBoard(
+        run.hordeDir,
+        "parent",
+        `SOLVED validated by ${validator}, but ${open} collaboration request(s) are still open. ` +
+          "Resolve or withdraw them; the run winds down shortly regardless and records any that remain as limits.",
+      );
+    }
+    return true;
+  }
+  return false;
 }
 
 /**
@@ -328,19 +428,25 @@ export function checkSolved(run: HordeRun, ctx: ExtensionCommandContext): void {
     dropContested(run, solved, state.contest);
     return;
   }
-  const objection = answerObjectionFor(run.hordeDir, run.id, solved);
-  if (objection && !run.solvedCommitted) {
-    withdrawStale(run, solved, objection);
-    return;
+  if (!run.solvedCommitted) {
+    const { superseded, moved } = answerStaleChanges(run.hordeDir, run.id, solved);
+    if (superseded.length > 0) {
+      withdrawStale(run, solved, answerObjection([...superseded, ...moved], []) ?? "cites changed evidence");
+      return;
+    }
+    if (moved.length > 0) {
+      repinStale(run, solved, answerObjection(moved, []) ?? "cites amended evidence");
+      return;
+    }
   }
+  noteOmittedFindings(run, solved);
   const validator =
     state.confirm && state.confirm.member !== solved.member ? state.confirm.member : undefined;
   // Peer confirmation is evidence even when coverage or acceptance still blocks completion.
   if (validator) run.solvedValidatedBy = validator;
+  if (validator && run.solvedValidatedAt === undefined) run.solvedValidatedAt = Date.now();
   if (run.stopped) return;
   if (coveragePending(run, validator)) return;
-  const collaboration = loadCollaborationReport(run.hordeDir, run.id);
-  if (collaboration.issues.length || openMessages(collaboration.state).length) return;
   // Members of an `--until-stop` run are always coming back, so a lull between sessions is not
   // the absence of a validator; the proposal waits for one or for the timeout.
   const othersRunning = run.untilStop === true || run.members.some(
@@ -348,6 +454,7 @@ export function checkSolved(run: HordeRun, ctx: ExtensionCommandContext): void {
       (member.status === "running" || member.status === "starting") &&
       member.name !== solved.member,
   );
+  if (collaborationPending(run, validator, othersRunning)) return;
   if (verificationPending(run, othersRunning)) return;
   const waited = Date.now() - Date.parse(solved.at);
   const timedOut = Number.isFinite(waited) && waited >= SOLVED_CONFIRM_MS;

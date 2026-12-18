@@ -102,7 +102,7 @@ const fileFinding = async (runId, author, text, n, meta = {}) =>
   );
 }
 
-// ---- D. a ref naming a V# is told to cite the review's evidence --------------------------------------
+// ---- D. a ref naming a V# resolves to the review's evidence (#150 item 7) ----------------------------
 {
   const runId = "20261019-300004";
   await makeRun(runId);
@@ -111,13 +111,15 @@ const fileFinding = async (runId, author, text, n, meta = {}) =>
   const prior = (await command(runId, "member-2", { action: "attach", target, relation: "supports", text: "rerun once" })).evidenceRecord;
   const reviewed = await command(runId, "member-2", { action: "review", target, revision: findings.findingRevision(f1), verdict: "supports", support: "reproduced", checked: "the sink", unchecked: "", refs: [prior.id], evidenceText: "rerun twice", text: "holds" });
   const review = reviewed.review;
-  await assert.rejects(
-    command(runId, "member-3", { action: "message", target, kind: "question", text: "see the review", refs: [review.id] }),
-    new RegExp(`${review.id} is a review, not evidence; cite its evidence instead: ${prior.id}, ${reviewed.evidenceRecord.id}`),
-  );
+  // Citing the V# is accepted and resolved to the evidence the review rests on, not rejected.
+  const resolved = (await command(runId, "member-3", { action: "message", target, kind: "question", text: "see the review", refs: [review.id] })).message;
+  assert.deepEqual(resolved.evidence, [prior.id, reviewed.evidenceRecord.id], "the V# ref resolved to the review's evidence");
   await assert.rejects(command(runId, "member-3", { action: "message", target, kind: "question", text: "see F", refs: [target] }), /is not evidence, refs take E# ids/, "other ids keep the generic hint");
   const ok = (await command(runId, "member-3", { action: "message", target, kind: "question", text: "see the evidence", refs: [prior.id, reviewed.evidenceRecord.id] })).message;
   assert.deepEqual(ok.evidence, [prior.id, reviewed.evidenceRecord.id]);
+  // Citing the V# and its evidence together does not double-count the shared E# ids.
+  const both = (await command(runId, "member-3", { action: "message", target, kind: "question", text: "see both", refs: [review.id, prior.id] })).message;
+  assert.deepEqual(both.evidence, [prior.id, reviewed.evidenceRecord.id], "a V# plus one of its E# ids resolves without duplication");
 }
 
 console.log(`PASS: horde-postmortem-issue11-test (fixtures retained in ${cwd})`);

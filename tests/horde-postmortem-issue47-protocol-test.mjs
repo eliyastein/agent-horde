@@ -137,8 +137,13 @@ const openIdea = async (owner, text) => {
   assert.equal(request.sender, "member-2");
   assert.equal(request.blocking, true);
   assert.equal(request.text, `Correction requested in ${corrected.review.id}: docs/tls.md:105 should read docs/tls.md:254`);
-  assert.equal(findings.findingReviewState(finding(runId, f1.id), state(runId).reviews, state(runId).messages).status, "disputed", "the open correction keeps the finding from reading as settled");
-  assert.ok(collaboration.blockingMessages(state(runId)).some((m) => m.id === request.id));
+  // Per #141 review coverage and open-request debt are separate fields: the supporting review keeps
+  // coverage `full`, while the open correction is tracked as open-request debt and still holds the
+  // finding open for acceptance via its blocking message (it is not silently settled).
+  const correctionState = findings.findingReviewState(finding(runId, f1.id), state(runId).reviews, state(runId).messages);
+  assert.equal(correctionState.status, "full", "a supporting review is not downgraded by the open correction");
+  assert.equal(correctionState.openRequests, 1, "the open correction is counted as open-request debt");
+  assert.ok(collaboration.blockingMessages(state(runId)).some((m) => m.id === request.id), "the correction keeps the finding from reading as settled");
 
   // The owner amends; the reviewer carries its review forward without re-raising the correction.
   await act(runId, "member-1", { action: "amend", id: f1.id, text: "The TLS option docs cite the wrong default\ndocs/tls.md:254 says min version 1.0", note: "line number corrected per the review" });

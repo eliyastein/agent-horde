@@ -1,6 +1,6 @@
 import type { ExtensionCommandContext } from "@earendil-works/pi-coding-agent";
 import { USAGE, parseHordeArgs } from "../args.js";
-import type { HordeTarget } from "../args.js";
+import type { HordeRunArgs, HordeTarget } from "../args.js";
 import { clearCleanStop } from "../ledger/run-signals.js";
 import { terminateAllChildren } from "../member.js";
 import { formatStatusReport } from "../prompt.js";
@@ -8,6 +8,7 @@ import { requestCleanStop, resolveTargets, setPaused, stopHard, targetMembers, t
 import type { RunSelection } from "./controls.js";
 import { stopRunTimers } from "./finalize.js";
 import { closeDashboard, startSwarm } from "./launch.js";
+import { resumeRunArgs } from "./setup.js";
 import type { HordeState, Swarm } from "./types.js";
 import { unmountWidget } from "./ui.js";
 
@@ -80,7 +81,8 @@ export async function handleHordeCommand(
       for (const { run, target } of selections) await tellMembers(run, target, ctx, parsed.text);
       return;
     }
-    case "run":
+    case "continue":
+    case "run": {
       if (state.active || state.starting) {
         const noun = state.active && state.active.hordes > 1 ? "swarm" : "horde";
         ctx.ui.notify(
@@ -89,7 +91,25 @@ export async function handleHordeCommand(
         );
         return;
       }
-      await startSwarm(state, ctx, parsed);
+      let launch: HordeRunArgs;
+      if (parsed.kind === "continue") {
+        const resumed = resumeRunArgs(ctx.cwd, parsed);
+        if ("error" in resumed) {
+          ctx.ui.notify(resumed.error, "error");
+          return;
+        }
+        if (resumed.planned) {
+          ctx.ui.notify(
+            "continuing with the same prompt and member count; per-member task slices from a planned run are not restored",
+            "info",
+          );
+        }
+        launch = resumed.args;
+      } else {
+        launch = parsed;
+      }
+      await startSwarm(state, ctx, launch);
+    }
   }
 }
 

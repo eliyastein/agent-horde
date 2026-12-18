@@ -41,6 +41,10 @@ export interface MemberState {
   usage: MemberUsage;
   /** Usage across every session of this member slot; never reset. Totals and the budget read it. */
   lifetime: MemberUsage;
+  /** Turns across every session of this member slot; never reset, so the report counts all sessions. */
+  lifetimeTurns?: number | undefined;
+  /** Tool calls across every session of this member slot; never reset. */
+  lifetimeToolCalls?: number | undefined;
   lastText: string;
   finalText: string;
   /** In-progress assistant text retained if termination interrupts the final message. */
@@ -68,6 +72,12 @@ export interface MemberState {
   partial?: boolean | undefined;
   /** True when the member was killed before producing a complete final summary. */
   summaryIncomplete?: boolean | undefined;
+  /**
+   * The member's state when its discovery session last ended, captured before the first repair
+   * attempt overwrites it. A later repair that is killed must not relabel a completed discovery:
+   * the report reads this to show discovery and repair separately.
+   */
+  discovery?: { finalText: string; endCause?: MemberEndCause | undefined; summaryIncomplete?: boolean | undefined } | undefined;
   /** How many fresh-context sessions replaced this member's earlier ones. */
   resets?: number | undefined;
   /** Fresh sessions an `--until-stop` run gave this member after an earlier one finished. */
@@ -487,6 +497,7 @@ export function isRefusal(message: Record<string, unknown>): boolean {
 
 function applyAssistantMessageEnd(member: MemberState, message: Record<string, unknown>): void {
   member.turns++;
+  member.lifetimeTurns = (member.lifetimeTurns ?? 0) + 1;
   member.streaming = undefined;
   const usage = (message.usage ?? {}) as Record<string, unknown>;
   const num = (v: unknown): number => (typeof v === "number" ? v : 0);
@@ -546,6 +557,7 @@ export function applyEvent(member: MemberState, event: Record<string, unknown>):
       return;
     case "tool_execution_start":
       member.toolCalls++;
+      member.lifetimeToolCalls = (member.lifetimeToolCalls ?? 0) + 1;
       member.streaming = undefined;
       member.currentTool = typeof event.toolName === "string" ? event.toolName : "tool";
       member.currentArg = oneLine(summarizeToolArg(member.currentTool, event.args), 40);

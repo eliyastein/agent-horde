@@ -58,6 +58,12 @@ const CONCERNS_HEADER = [
   "",
 ].join("\n");
 
+/**
+ * The ledger basenames, in snapshot order. Freeze writes each to `snapshot/<name>.md` and the
+ * synthesis helpers read those copies back, so the two must agree; both derive the set from here.
+ */
+export const LEDGER_NAMES = ["BOARD", "FINDINGS", "IDEAS", "FACTS", "CLAIMS", "RESOURCES", "CONCERNS"] as const;
+
 export function hordePaths(hordeDir: string): HordePaths {
   return {
     dir: hordeDir,
@@ -106,6 +112,43 @@ export function writeFileAtomic(filePath: string, content: string): void {
 export function requireText(text: string | undefined, action: string): string {
   const collapsed = (text ?? "").trim();
   if (collapsed === "") throw new Error(`horde: text is required for action '${action}'`);
+  return collapsed;
+}
+
+/** Distinctive assistant-refusal phrasings that no genuine technical conclusion contains. */
+const REFUSAL_SHAPE = new RegExp(
+  [
+    "\\bas an? (?:ai|language model)\\b",
+    "\\bi (?:can't|cannot|won't|will not) (?:help|assist|provide)\\b",
+    "\\bi(?:'m| am) (?:unable|not able) to (?:help|assist|provide)\\b",
+    "\\bi refuse to\\b",
+  ].join("|"),
+);
+
+/** Bare placeholders that carry no conclusion; a substantive negative ("found nothing ...") is not one. */
+const STUB_WORDS = new Set([
+  "n/a", "na", "none", "nothing", "tbd", "todo", "to do", "wip", "pending", "placeholder", "done", "unknown", "...",
+]);
+
+/**
+ * Text that must read as an actual conclusion, not an empty, refusal-shaped, or placeholder answer.
+ * Rejects assistant refusals and bare stubs before the proposal or finding enters the validation
+ * and review machinery, where a non-answer would otherwise burn a validator's or the verifier's
+ * budget. A substantive negative result (e.g. "found nothing exploitable because ...") passes: only
+ * the whole text reduced to a single placeholder token, or a distinctive refusal phrasing, is
+ * refused.
+ */
+export function requireConclusion(text: string | undefined, action: string): string {
+  const collapsed = requireText(text, action);
+  const probe = collapsed.toLowerCase().replace(/['’]/g, "'");
+  // Strip trailing punctuation ("none." -> "none"), but keep an all-punctuation stub ("...") intact.
+  const normalized = probe.replace(/[.!?…]+$/u, "").trim() || probe;
+  if (STUB_WORDS.has(normalized)) {
+    throw new Error(`horde: '${action}' needs a conclusion, not a placeholder ('${collapsed}')`);
+  }
+  if (REFUSAL_SHAPE.test(probe)) {
+    throw new Error(`horde: '${action}' reads as a refusal, not a conclusion; state the finding or answer, even a negative one`);
+  }
   return collapsed;
 }
 

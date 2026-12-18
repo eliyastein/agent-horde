@@ -1,14 +1,17 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
 import {
+  blockingCitations,
   generatedArtifactWarnings,
   ledgerCitationWarnings,
   reportConsistencyWarnings,
   resourceCitations,
   resourceCitingMembers,
+  strippableCitations,
+  stripCitations,
 } from "../citations.js";
 import { errorMessage, oneLine } from "../format.js";
-import { freezeAcceptance } from "../collaboration-report.js";
+import { clearOrphanedBlockers, freezeAcceptance } from "../collaboration-report.js";
 import { lastBoardPostsByMember, lateBoardPosts, postBoard } from "../ledger/board.js";
 import { listClaims, markClaimsUnverified } from "../ledger/claims.js";
 import type { ClaimEntry } from "../ledger/claims.js";
@@ -29,7 +32,8 @@ import type { PendingCleanup } from "../ledger/resources.js";
 import { archiveSolved, clearCleanStop, clearSolved, readSolvedState, resolveSolvedState, writeAnswer } from "../ledger/run-signals.js";
 import type { SolvedSignal } from "../ledger/run-signals.js";
 import { childEnv, execPi } from "../member.js";
-import { reportText, runReportMarkdown, summaryMarkdown, totalUsage } from "../prompt.js";
+import { dataNonce } from "../envelope.js";
+import { framedReportSections, reconcilePostmortem, reportText, runReportMarkdown, summaryMarkdown, totalUsage } from "../prompt.js";
 import { buildRunGraph } from "../run-graph.js";
 import { runGraphMarkdown } from "../run-graph-mermaid.js";
 import type { CleanupStatus, ReportResource, RunReportInput } from "../prompt.js";
@@ -143,6 +147,13 @@ export function ideasOpenAtStart(ideas: Idea[], startClosedIdeaIds: number[]): I
   return ideas.filter((idea) => !closedBefore.has(idea.id));
 }
 
+/** Each solve proposal the run withdrew, as "member: reason", in the order they were withdrawn. */
+function withdrawnProposals(run: HordeRun): string[] {
+  return readEvents(run.hordeDir, run.id)
+    .filter((event) => event.action === "solved-withdrawn")
+    .map((event) => `${String(event.payload?.member ?? "a member")}: ${String(event.payload?.reason ?? "no reason recorded")}`);
+}
+
 /**
  * A synthesized answer for a run that closed work without a solve proposal. It names the closed
  * and ruled-out ideas, each finding's review status, and the blockers open at freeze, so a run
@@ -155,8 +166,13 @@ export function answerScaffold(
   ideas: Idea[],
   findingCount: number,
   acceptance: { status: string; hash: string; issues: string[] },
-  hasDeliverable: boolean,
+  /** `withdrawn` lists each solve proposal the run withdrew, as "member: reason". */
+  opts: { hasDeliverable: boolean; withdrawn?: string[] | undefined },
 ): string | undefined {
+  const withdrawn = opts.withdrawn ?? [];
+  const lead = withdrawn.length
+    ? `No solve proposal stood at the end of the run: ${withdrawn.length} proposed and withdrawn (${withdrawn.join("; ")}). `
+    : "No member proposed a solve. ";
   const closed = ideas.filter((idea) => idea.mark === "x");
   const ruled = ideas.filter((idea) => idea.mark === "!");
   const openIdeas = ideas.filter((idea) => idea.mark === " " || idea.mark === "~");
@@ -175,9 +191,10 @@ export function answerScaffold(
   return [
     `# Answer - run ${runId}`,
     "",
-    "No member proposed a solve. This answer is synthesized from the run's closed ideas and filed " +
+    lead +
+      "This answer is synthesized from the run's closed ideas and filed " +
       "findings so the run has a scoreable result; it is not a member's claim. " +
-      (hasDeliverable ? "See DELIVERABLE.md for the reconciled operator output and " : "See ") +
+      (opts.hasDeliverable ? "See DELIVERABLE.md for the reconciled operator output and " : "See ") +
       "ACCEPTANCE.md for the authoritative protocol status.",
     "",
     `Status: acceptance ${acceptance.status} (snapshot ${acceptance.hash}). ` +
@@ -408,7 +425,7 @@ function writeRunReports(
   const reportInput: RunReport = {
     ...run,
     outcome,
-    solvedConfirmations: solvedConfirmations(events),
+    solvedConfirmations: solvedConfirmations(events, run.solved?.revision),
     ideaCreations: { created: ideaCreationCount(events), absorbed: absorbedIdeaCreations(events) },
     scopedReviews: reviewState.reviews,
     reviewMessages: reviewState.messages,
@@ -441,6 +458,16 @@ async function produceDeliverable(
 ): Promise<void> {
   run.deliverable = await runDeliverable(state, run);
   if (!run.deliverable) return;
+  // Objectively-wrong citations (a missing resource, a nonexistent path, or a V# reviewing a
+  // different target or an earlier revision) are struck from the prose, not carried as an advisory
+  // the deliverable keeps standing on.
+  const blocking = blockingCitations(run, run.deliverable, ledgers.resources, ledgers.findings);
+  // Only unambiguous ids (V#, R#) are excised; a cited path is often a topical reference to an
+  // external file (ads.txt, sellers.json), so striking it would corrupt the sentence. A bad path
+  // stays in place and reappears below as an ordinary advisory instead.
+  const removed = strippableCitations(blocking);
+  if (removed.length > 0) run.deliverable = stripCitations(run.deliverable, removed.map((issue) => issue.token)).text;
+  // The soft advisory warnings are recomputed over the struck text, so the removed ids are gone.
   const warnings = generatedArtifactWarnings(
     run,
     "DELIVERABLE.md",
@@ -448,6 +475,14 @@ async function produceDeliverable(
     ledgers.resources,
     ledgers.findings,
   );
+  if (removed.length > 0) {
+    const messages = removed.map((issue) => `DELIVERABLE.md ${issue.message}`);
+    consistencyWarnings.push(...messages);
+    run.deliverable +=
+      `\n\n## Citation errors (removed)\n\n` +
+      `These citations were struck from the text above; the deliverable's claims must not rest on them.\n\n` +
+      messages.map((message) => `- ${message}`).join("\n");
+  }
   if (warnings.length > 0) {
     consistencyWarnings.push(...warnings);
     // A wall of low-confidence warnings makes the artifact less trustworthy.
@@ -469,28 +504,54 @@ async function produceDeliverable(
  * Generate the post-mortem and cross-check the reviewer's cited ids against the
  * ledger. Path existence is not checked: a post-mortem legitimately names absent files.
  */
-async function producePostmortem(state: HordeState, run: HordeRun, facts: FactEntry[]): Promise<void> {
-  run.postmortem = await runPostmortem(state, run);
-  if (!run.postmortem) return;
+/**
+ * Consistency notes for a synthesized post-mortem: citations of a finding, fact or resource that no
+ * ledger the run can see owns. A swarm horde also sees the project corpus it builds on (`corpusDir`,
+ * its `.horde`), so a carried id is counted as known and not flagged (#195). A plain run's corpus is
+ * its own horde dir, so the union is a no-op there.
+ */
+export function postmortemConsistencyNotes(
+  text: string,
+  run: HordeRun,
+  facts: FactEntry[],
+  corpusDir: string | undefined,
+): string[] {
   let findingIds = new Set<number>();
   try {
-    findingIds = new Set(
-      parseFindings(readHordeFile(run.hordeDir, "findings")).map((finding) => finding.id),
-    );
+    findingIds = new Set(parseFindings(readHordeFile(run.hordeDir, "findings")).map((f) => f.id));
   } catch {
     // FINDINGS.md was removed mid-run; skip the finding cross-check.
   }
   const factIds = new Set(facts.map((fact) => fact.id));
   const knownResources = new Set(listResources(run.hordeDir).map((resource) => resource.id));
-  const notes = ledgerCitationWarnings("post-mortem", run.postmortem, findingIds, factIds);
-  for (const id of resourceCitations(run.postmortem)) {
+  if (corpusDir !== undefined && corpusDir !== run.hordeDir) {
+    try {
+      for (const finding of parseFindings(readHordeFile(corpusDir, "findings"))) {
+        findingIds.add(finding.id);
+      }
+    } catch {
+      // The project corpus has no FINDINGS.md; nothing is carried.
+    }
+    for (const fact of listFacts(corpusDir)) factIds.add(fact.id);
+    for (const resource of listResources(corpusDir)) knownResources.add(resource.id);
+  }
+  const notes = ledgerCitationWarnings("post-mortem", text, findingIds, factIds);
+  for (const id of resourceCitations(text)) {
     if (!knownResources.has(id)) notes.push(`post-mortem cites unknown resource R${id}`);
   }
-  const unique = [...new Set(notes)];
-  if (unique.length > 0) {
+  return [...new Set(notes)];
+}
+
+async function producePostmortem(state: HordeState, run: HordeRun, facts: FactEntry[]): Promise<void> {
+  run.postmortem = await runPostmortem(state, run);
+  if (!run.postmortem) return;
+  const swarm = [state.active, state.finalizing].find((s) => s?.runs.includes(run));
+  const notes = postmortemConsistencyNotes(run.postmortem, run, facts, swarm?.hordeDir);
+  if (notes.length > 0) {
     run.postmortem +=
-      `\n\n## Consistency notes (automated)\n\n` + unique.map((note) => `- ${note}`).join("\n");
+      `\n\n## Consistency notes (automated)\n\n` + notes.map((note) => `- ${note}`).join("\n");
   }
+  run.postmortem = reconcilePostmortem(run.postmortem, run.outcome);
 }
 
 /**
@@ -567,9 +628,11 @@ function sendReport(state: HordeState, swarm: Swarm, run: HordeRun, ledgers: Run
     safeNotify(run, `horde ${run.id} ${run.stopped ? "stopped" : "finished"} (${run.outcome ?? "finished"})`, "info");
     return;
   }
-  const sections = [reportText(run, ledgers.ideaCounts, ledgers.findings.length, now)];
-  if (run.deliverable) sections.push("## Deliverable", "", run.deliverable);
-  if (run.postmortem) sections.push("## Post-mortem", "", run.postmortem);
+  const sections = framedReportSections(
+    reportText(run, ledgers.ideaCounts, ledgers.findings.length, now),
+    run,
+    dataNonce(),
+  );
   state.pi.sendMessage(
     {
       customType: REPORT_TYPE,
@@ -611,6 +674,7 @@ export async function finalizeRun(state: HordeState, swarm: Swarm, run: HordeRun
     const answer = settleSolved(run);
     const releasedIdeas = await reconcileRun(run);
     const ledgers = readRunLedgers(run);
+    await clearOrphanedBlockers(run.hordeDir, run.id);
     const acceptance = freezeAcceptance(run.hordeDir, run.id, run.startIdeaId);
     run.acceptance = acceptance.status;
     run.snapshotHash = acceptance.hash;
@@ -618,11 +682,12 @@ export async function finalizeRun(state: HordeState, swarm: Swarm, run: HordeRun
     const objection = answer ? answerObjectionFor(run.hordeDir, run.id, answer.proposal) : undefined;
     const annotate = answer !== undefined && (acceptance.issues.length > 0 || objection !== undefined);
     if (annotate) annotateAnswer(run, answer, acceptance, objection);
-    // No member proposed a solve: synthesize a scoreable answer from the closed work instead of none.
+    // No proposal stands: synthesize a scoreable answer from the closed work instead of none.
     const scaffold = answer === undefined;
+    const withdrawn = scaffold ? withdrawnProposals(run) : [];
     const runIdeas = ideasOpenAtStart(ledgers.ideas, run.startClosedIdeaIds);
     if (scaffold) {
-      const content = answerScaffold(run.id, runIdeas, ledgers.findings.length, acceptance, false);
+      const content = answerScaffold(run.id, runIdeas, ledgers.findings.length, acceptance, { hasDeliverable: false, withdrawn });
       if (content) writeRunFile(run, "ANSWER.md", content);
     }
     // Workers and bounded repairs have exited; only now may their labs be torn down.
@@ -633,7 +698,7 @@ export async function finalizeRun(state: HordeState, swarm: Swarm, run: HordeRun
     await synthesize(state, run, ledgers, reportInput, now);
     if (annotate && run.deliverable) annotateAnswer(run, answer, acceptance, objection);
     if (scaffold && run.deliverable) {
-      const content = answerScaffold(run.id, runIdeas, ledgers.findings.length, acceptance, true);
+      const content = answerScaffold(run.id, runIdeas, ledgers.findings.length, acceptance, { hasDeliverable: true, withdrawn });
       if (content) writeRunFile(run, "ANSWER.md", content);
     }
     sendReport(state, swarm, run, ledgers, now);

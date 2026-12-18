@@ -186,6 +186,14 @@ export function blockingMessages(state: CollaborationState): PeerMessage[] {
   return state.messages.filter((m) => m.blocking && m.state !== "resolved");
 }
 
+/**
+ * True when no recipient's session ever received the message. A blocker raised just before a
+ * stop is still an objection, but nobody could have answered it, and the acceptance says so.
+ */
+export function neverDelivered(message: PeerMessage): boolean {
+  return Object.keys(message.deliveries).length === 0;
+}
+
 /** Each non-owner's latest review of the artifact's current revision. */
 export function latestArtifactReviews(state: CollaborationState, artifact: ArtifactRecord): ReviewRecord[] {
   const latest = new Map<string, ReviewRecord>();
@@ -195,9 +203,25 @@ export function latestArtifactReviews(state: CollaborationState, artifact: Artif
   return [...latest.values()];
 }
 
+/**
+ * Whether a review's `unchecked` field names in-criteria scope the reviewer did not check.
+ * Empty, or an explicit "nothing unchecked" declaration ("none", "n/a", "nothing in the claim is
+ * unchecked"), is full coverage; any other prose names a concrete gap. Coverage is graded from this,
+ * not from the string's length, so a reviewer who writes the negation in prose is not miscounted as
+ * limited (#148).
+ */
+export function hasUncheckedScope(unchecked: string | undefined): boolean {
+  const text = (unchecked ?? "").trim().toLowerCase().replace(/[.!]+$/, "").trim();
+  if (text === "") return false;
+  const bare = text.replace(/\s+(declared|unchecked|remaining|outstanding)$/, "").trim();
+  if (["none", "nothing", "n/a", "na", "nil", "null"].includes(bare)) return false;
+  if (/\b(nothing|none)\b.*\b(unchecked|uncovered|unverified|left|outstanding)\b/.test(text)) return false;
+  return true;
+}
+
 function acceptingReview(artifact: ArtifactRecord, review: ReviewRecord): boolean {
   const methods = artifact.kind === "document" ? ["sourced", "derived", "tested", "reproduced"] : ["tested", "reproduced"];
-  return review.verdict === "supports" && !review.unchecked && methods.includes(review.support);
+  return review.verdict === "supports" && !hasUncheckedScope(review.unchecked) && methods.includes(review.support);
 }
 
 export function artifactAccepted(state: CollaborationState, artifact: ArtifactRecord): boolean {
@@ -216,5 +240,5 @@ export function artifactLimits(state: CollaborationState, artifact: ArtifactReco
 
 /** Reviews of the current revision that left in-criteria scope unchecked: coverage debt, named. */
 export function partialArtifactReviews(state: CollaborationState, artifact: ArtifactRecord): ReviewRecord[] {
-  return latestArtifactReviews(state, artifact).filter((r) => r.verdict !== "refutes" && r.unchecked.trim());
+  return latestArtifactReviews(state, artifact).filter((r) => r.verdict !== "refutes" && hasUncheckedScope(r.unchecked));
 }

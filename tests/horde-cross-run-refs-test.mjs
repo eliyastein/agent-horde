@@ -42,7 +42,7 @@ await assert.rejects(
 );
 await assert.rejects(
   ledger.addFinding(hordeDir, "R2", "member-2", "Fourth host\nnew name", { ...meta, deltaOf: 99 }),
-  /finding F99 does not exist; deltaOf must reference a finding in run R2/,
+  /finding F99 is not a finding of run R2; deltaOf links findings filed in this run\. If F99 is carried from an earlier run or the project corpus, name it in this finding's text instead of deltaOf/,
 );
 assert.equal(ledger.earlierRunOfFinding(hordeDir, "R2", id), "R1");
 assert.equal(ledger.earlierRunOfFinding(hordeDir, "R1", id), undefined, "a finding of the asking run is not earlier");
