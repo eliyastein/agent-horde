@@ -32,21 +32,32 @@ export interface RunSpec {
   siblings: SiblingHorde[];
 }
 
-function planMarkdown(id: string, layers: string[], count: number): string {
+/**
+ * True when a swarm horde was dealt fewer plan layers than it has members. Its layers then cannot
+ * give every member a workstream of its own, so the horde works them as one shared workstream: the
+ * horde-level note names it once, and members split it through ideas as in an unplanned run (#146).
+ */
+export function sharesLayers(hordes: number, plan: string[] | undefined, count: number): boolean {
+  return hordes > 1 && plan !== undefined && plan.length > 0 && plan.length < count;
+}
+
+export function planMarkdown(id: string, layers: string[], count: number, shared = false): string {
+  const header = shared
+    ? `${layers.length} workstream(s) shared by all ${count} members; split the work through ideas.`
+    : `${layers.length} workstreams across ${count} members.`;
+  const owner = (index: number): string => (shared ? "shared by all members" : `owner member-${(index % count) + 1}`);
   return [
     `# Plan ${id}`,
     "",
-    `${layers.length} workstreams across ${count} members.`,
+    header,
     "",
-    ...layers.map(
-      (layer, index) => `- layer ${index + 1} (owner member-${(index % count) + 1}): ${layer}`,
-    ),
+    ...layers.map((layer, index) => `- layer ${index + 1} (${owner(index)}): ${layer}`),
     "",
   ].join("\n");
 }
 
 /** Per-member instruction for a partitioned run. */
-function assignRoles(plan: string[], count: number): string[] {
+export function assignRoles(plan: string[], count: number): string[] {
   const roles: string[] = [];
   for (let i = 0; i < count; i++) {
     const owned = plan
@@ -68,7 +79,7 @@ function assignRoles(plan: string[], count: number): string[] {
  * Roles for an unpartitioned run: the last member verifies the others' findings
  * once there are at least three members, unless `--no-verifier` was given.
  */
-function defaultRoles(count: number, noVerifier: boolean): string[] {
+export function defaultRoles(count: number, noVerifier: boolean): string[] {
   const roles = Array.from({ length: count }, () => "");
   if (count >= 3 && !noVerifier) roles[count - 1] = VERIFIER_ROLE;
   return roles;
@@ -87,7 +98,7 @@ export function createRun(
   fs.mkdirSync(path.join(runDir, "sessions"), { recursive: true });
   const model = ctx.model ? `${ctx.model.provider}/${ctx.model.id}` : undefined;
   const roles =
-    plan && plan.length > 0
+    plan && plan.length > 0 && !sharesLayers(spec.hordes, plan, count)
       ? assignRoles(plan, count)
       : defaultRoles(count, parsed.noVerifier === true);
   const verifierIndex = roles.indexOf(VERIFIER_ROLE);
@@ -173,8 +184,11 @@ export async function seedRun(run: HordeRun): Promise<void> {
   await ensureFindingIds(hordeDir);
   await appendRunHeading(hordeDir, id, run.prompt);
   if (!plan || plan.length === 0) return;
-  fs.writeFileSync(path.join(run.runDir, "PLAN.md"), planMarkdown(id, plan, count), "utf-8");
+  const shared = sharesLayers(run.hordes ?? 1, plan, count);
+  fs.writeFileSync(path.join(run.runDir, "PLAN.md"), planMarkdown(id, plan, count, shared), "utf-8");
   const seeded = await seedPlan(hordeDir, plan);
+  // A shared layer has no single owner: its seeded idea stays open for members to split.
+  if (shared) return;
   for (const [index, idea] of seeded.entries()) {
     const owner = `member-${(index % count) + 1}`;
     try {

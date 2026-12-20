@@ -6,6 +6,10 @@ Notable changes to agent-horde. The format follows Keep a Changelog; versions fo
 
 ### Changed
 
+- Filing or amending a finding that cites a resource id neither this horde's registry nor the
+  project corpus defines still records it, and the receipt names the undefined `R#` so the member
+  can fix the citation while it is still working. In a swarm horde the note adds that a sibling
+  horde's resource is cited by its path (#193).
 - A review whose `unchecked` text says it lies outside the claim or criteria now carries a receipt
   note pointing the reviewer at `limits`, and the `unchecked` / `limits` descriptions each carry an
   example. Coverage is still graded from the field, not from prose, so such a review stays limited
@@ -13,6 +17,11 @@ Notable changes to agent-horde. The format follows Keep a Changelog; versions fo
 
 ### Fixed
 
+- A swarm horde dealt fewer plan layers than it has members works them as one shared workstream.
+  Members are told the horde's workstream once, numbered by horde, instead of one member also
+  being told it owns "workstream 1" and every other member being made a verifier; PLAN.md marks the
+  layers as shared, the seeded ideas stay open for members to split, and the last member verifies
+  only in a horde of three or more (#146).
 - The wind-down hold for unverified findings no longer says "no independent reproduction" about
   findings that have a review. The board post now splits the three states, naming the finding and
   review behind each: no review, a review with open in-claim gaps, and a refuting review. The
