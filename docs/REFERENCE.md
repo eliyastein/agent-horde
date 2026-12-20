@@ -296,7 +296,7 @@ from the same actor as an idempotent retry. The parent appends its own lifecycle
 | `solved`, `confirm-solved`, `contest-solved` | propose, validate, or refute the goal answer |
 | `message`, `inbox`, `ack`, `respond`, `resolve`, `defer` | targeted threads: question, blocker, review-request, challenge, handoff, decision |
 | `attach` | add supporting, contradicting, or extending evidence to a target |
-| `review` | record a revision-pinned check with explicit `checked` and `unchecked` (in-criteria gaps) scope, `limits` outside the criteria, a verdict, and evidence refs; `evidenceText` attaches and reviews in one call; `correction` names a factual error for the owner to fix and opens a blocking request to it whatever the verdict |
+| `review` | record a revision-pinned check with explicit `checked` and `unchecked` (in-criteria gaps) scope, `limits` outside the criteria, a verdict, and evidence refs; `evidenceText` attaches and reviews in one call; `correction` names a factual error for the owner to fix and opens a blocking request to it whatever the verdict; when `unchecked` text says it lies outside the claim or criteria, the receipt carries a `note` pointing at `limits` (the review still grades limited until it is re-recorded) |
 | `reattest` | carry your earlier review of F#/A# forward to its current revision, with evidence that what you checked is unchanged; refused across a changed artifact criteria or kind, a changed finding claim line, or a revision no `amend` started from |
 | `artifact` | publish a file under `artifacts/` with `artifactKind`, `criteria`, and revision-pinned `dependsOn`; republishing a revision other artifacts pin needs `text` naming the change |
 | `resource-state` | publish building, ready, broken, or retired state with a lease, ports, and health evidence |
@@ -328,7 +328,9 @@ from the same actor as an idempotent retry. The parent appends its own lifecycle
   validated and every idea this run created or its members hold is done or ruled out. With no
   other member running, or no validation within `PI_HORDE_SOLVED_CONFIRM_MS`, an uncontested
   proposal commits as `solved-unvalidated`. Findings no other member reproduced hold wind-down
-  while other members run, unless `PI_HORDE_ALLOW_UNVERIFIED=1`. A proposal pins the revision of
+  while other members run, unless `PI_HORDE_ALLOW_UNVERIFIED=1`. The hold's board post names which
+  state each pending finding is in (no review, a review with open in-claim gaps, or a refuting
+  review) and offers the override only when something is unreviewed. A proposal pins the revision of
   every finding and artifact it cites. An answer that cites a superseded F# or quotes a provisional
   T# is refused at `solved` and at `confirm-solved`; a pending proposal whose cited finding is
   superseded or amended later, or whose cited A# is republished, is withdrawn (`solved-withdrawn`)
@@ -363,7 +365,10 @@ from the same actor as an idempotent retry. The parent appends its own lifecycle
   disclosures outside the criteria and is recorded on the acceptance (`Accepted with limits` in
   ACCEPTANCE.md and COLLABORATION.md), never as a blocker. A `partially-supports` verdict refutes
   nothing and opens no challenge: the acceptance names the review and what it left unchecked, and
-  another member's full-scope review settles it. Only `refutes` opens a challenge. Changing
+  another member's full-scope review settles it. When the finding is amended afterwards, the
+  earlier-revision `partially-supports` stays an acceptance issue, quoting what the review recorded,
+  until its reviewer reviews or reattests the amended revision or a full-scope review of it
+  exists. Only `refutes` opens a challenge. Changing
   criteria or dependencies needs changed bytes and a fresh review; republishing a revision that
   other artifacts pin needs `text` naming the change, and the owner of each dependent is handed a
   repin request when a pinned dependency is superseded or re-hashed. `reattest` carries a

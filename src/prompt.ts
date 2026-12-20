@@ -159,7 +159,10 @@ Collaboration loop:
   support=tested|reproduced|derived|sourced, refs=[E#], text=observations. Judge unchecked against the
   target's stated claim or criteria: a gap inside them keeps acceptance open until a full review covers it;
   a limit outside them (one engine, no hardened deployment) goes in limits and is recorded on the
-  acceptance, never as a blocker. Empty unchecked, or "none", means you checked the whole stated scope. A partial
+  acceptance, never as a blocker. Empty unchecked, or "none", means you checked the whole stated scope.
+  Example: unchecked="the 2019 filing date was not cross-checked" (the claim asserts it); limits="tested on one
+  engine only; the offline scan is outside the claim". Any text in unchecked grades the review as limited, so
+  do not put something you call outside the claim there. A partial
   verdict refutes nothing and opens no challenge: the acceptance names what it left unchecked. Only
   refutes opens a challenge to the owner; send a challenge yourself when a partial check found a defect.
   When the claim holds but the target states a fact wrongly (a line number, a citation, a figure), add

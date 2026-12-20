@@ -4,7 +4,8 @@ import { artifactAccepted, artifactLimits, blockingMessages, collaborationState,
 import type { ArtifactRecord, CollaborationState, OperatorMessage, PeerMessage } from "./ledger/collaboration.js";
 import { readEvents } from "./ledger/events.js";
 import type { HordeEvent } from "./ledger/events.js";
-import { findingReviewState, findingRevision, listFindingsForRun } from "./ledger/findings.js";
+import { oneLine } from "./format.js";
+import { carriedPartialReviews, findingReviewState, findingRevision, listFindingsForRun } from "./ledger/findings.js";
 import { listIdeas } from "./ledger/ideas.js";
 import { LEDGER_NAMES, writeFileAtomic } from "./ledger/files.js";
 import { currentTarget, hashText, targetInfo } from "./tool/collaboration-target.js";
@@ -314,6 +315,14 @@ export function freezeAcceptance(hordeDir: string, runId: string, startIdeaId = 
       : `${check.target}: no independent review of the current revision`);
     if (check.status === "limited") issues.push(`${check.target}: independently reviewed with limitations; full claim coverage is not established (see ${check.reviews.map((r) => r.id).join(", ")})`);
     if (check.status === "disputed") issues.push(`${check.target}: current revision has a refuting review`);
+    // A full-scope review of the current revision answers an earlier partial verdict; anything short of
+    // that leaves a non-reproducing arm named in it standing, so it stays on the acceptance (#207).
+    const entry = findings.find((f) => `F${f.id}` === check.target);
+    if (entry && !["full", "superseded"].includes(check.status)) {
+      for (const r of carriedPartialReviews(entry, report.state.reviews)) {
+        issues.push(`${check.target}: ${r.id} (${r.actor}) partially-supports an earlier revision (@${r.revision.slice(0, 12)}) and the amended revision has no review from ${r.actor} or full-scope review answering it; anything it recorded as not reproducing stands: ${oneLine(r.text, 160)}`);
+      }
+    }
   }
   for (const issue of missingResourcePaths(hordeDir, runId)) issues.push(issue);
   const coverage = coverageCounts(findingReviews);

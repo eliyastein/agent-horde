@@ -4,6 +4,26 @@ Notable changes to agent-horde. The format follows Keep a Changelog; versions fo
 
 ## [Unreleased]
 
+### Changed
+
+- A review whose `unchecked` text says it lies outside the claim or criteria now carries a receipt
+  note pointing the reviewer at `limits`, and the `unchecked` / `limits` descriptions each carry an
+  example. Coverage is still graded from the field, not from prose, so such a review stays limited
+  until it is re-recorded with the disclosure in `limits` (#207 item 1).
+
+### Fixed
+
+- The wind-down hold for unverified findings no longer says "no independent reproduction" about
+  findings that have a review. The board post now splits the three states, naming the finding and
+  review behind each: no review, a review with open in-claim gaps, and a refuting review. The
+  `PI_HORDE_ALLOW_UNVERIFIED=1` hint appears only when something is unreviewed, and says it waives
+  the reviewed findings listed with it too (#207 item 2).
+- A `partially-supports` review that recorded a non-reproducing arm no longer vanishes when its
+  finding is amended. Reviews are pinned to a revision, so the verdict dropped out of every
+  current-revision view and out of the acceptance, though it refuted nothing and opened no challenge.
+  The acceptance now keeps it as an issue, quoting the review, until its reviewer reviews or
+  reattests the amended revision or a full-scope review of that revision exists (#207 item 3).
+
 ## [0.9.0] - 2026-12-16
 
 ### Added

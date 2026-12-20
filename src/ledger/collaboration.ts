@@ -219,6 +219,17 @@ export function hasUncheckedScope(unchecked: string | undefined): boolean {
   return true;
 }
 
+/**
+ * Whether `unchecked` prose says the gap lies outside the target's claim or criteria ("these are
+ * outside the core claim I tested"). That is a `limits` disclosure, not an in-claim gap, yet the
+ * field still grades the review as limited because scope is never inferred from prose. So the review
+ * receipt points the reviewer at `limits` rather than the grading changing (#207).
+ */
+export function declaresOutOfClaim(unchecked: string | undefined): boolean {
+  const text = (unchecked ?? "").toLowerCase();
+  return /\b(?:outside|beyond|out[- ]of|not (?:part of|within|inside|in))\b[^.;]{0,40}?\b(?:claim|criteria|criterion|scope)\b/.test(text);
+}
+
 function acceptingReview(artifact: ArtifactRecord, review: ReviewRecord): boolean {
   const methods = artifact.kind === "document" ? ["sourced", "derived", "tested", "reproduced"] : ["tested", "reproduced"];
   return review.verdict === "supports" && !hasUncheckedScope(review.unchecked) && methods.includes(review.support);
