@@ -24,6 +24,40 @@ task, or a swarm of up to four hordes, 48 agents in all. Each agent is its own p
 coordinate through markdown files you can read while they work.
 It is for regular users who want to experiment with small swarms and learn where they go wrong.
 
+## Quick start
+
+```
+pi install npm:agent-horde
+```
+
+Then start pi in a directory that holds only the material to study:
+
+```
+/agent-horde --dashboard 6 audit the HTTP handlers under src/api for authorization bugs
+```
+
+Six members start on the prompt, a widget above the editor tracks each one, the dashboard is at
+`http://127.0.0.1:7433/`, and a report lands in your conversation when the run ends.
+[Before your first run](#before-your-first-run) covers member tools and prompt setup.
+
+## Screenshots
+
+All three are from one test run: six deepseek-flash members reviewing this repository for vestigial
+code before the first release, manually stopped clean after five minutes.
+
+The widget above the pi editor while the members work:
+
+![The member widget above the pi editor: six members running, each with its status, current activity, elapsed time, and turn count](docs/images/widget.jpg)
+
+The dashboard's run overview, refreshing live:
+
+![The dashboard run overview: prompt, model, members table with turns, tool calls, tokens, and cost](docs/images/dashboard.png)
+
+The same run as a graph: one lane per member, phase bands, ideas and findings as boxes, reviews
+and challenges as edges, every node is a deeplink into the dashboard:
+
+![The run graph: a swimlane with ideas, findings, artifacts, reviews, and messages linked across member lanes](docs/images/graph.png)
+
 ## What it is
 
 **A protocol.** Members share ledgers: ideas, findings with evidence, facts, claims, resources, and
@@ -64,24 +98,6 @@ and merges their deliverables at the end. The largest launch is `4/12`, 48 membe
 - Ask pi to summarize or act on the report once the run is complete.
 - Not sure how to write the prompt? See [Before your first run](#before-your-first-run).
 
-## Screenshots
-
-All three are from one test run: six deepseek-flash members reviewing this repository for vestigial
-code before the first release, manually stopped clean after five minutes.
-
-The widget above the pi editor while the members work:
-
-![The member widget above the pi editor: six members running, each with its status, current activity, elapsed time, and turn count](docs/images/widget.jpg)
-
-The dashboard's run overview, refreshing live:
-
-![The dashboard run overview: prompt, model, members table with turns, tool calls, tokens, and cost](docs/images/dashboard.png)
-
-The same run as a graph: one lane per member, phase bands, ideas and findings as boxes, reviews
-and challenges as edges, every node is a deeplink into the dashboard:
-
-![The run graph: a swimlane with ideas, findings, artifacts, reviews, and messages linked across member lanes](docs/images/graph.png)
-
 ## Install
 
 Requires [pi](https://pi.dev) 1.2 or newer and Node 20 or newer.
@@ -93,7 +109,7 @@ pi install npm:agent-horde
 Or from the repository, pinned to a tag:
 
 ```
-pi install git:github.com/eliyastein/agent-horde@v0.5.0
+pi install git:github.com/eliyastein/agent-horde@v0.9.0
 ```
 
 To hack on it, clone and install in place. pi loads the files from the clone, so edits take effect
@@ -103,6 +119,8 @@ on the next `/reload` or session:
 git clone https://github.com/eliyastein/agent-horde.git
 pi install ./agent-horde
 ```
+
+The [changelog](CHANGELOG.md) lists what each release changed.
 
 ## Before your first run
 
@@ -149,6 +167,22 @@ and the dashboard is at `http://127.0.0.1:7433/`. In this form members divide th
 themselves: each reads the board, claims an idea nobody else owns, and moves on when it is done or
 ruled out.
 
+| form or flag | effect |
+|---|---|
+| `<count> <prompt>` | 1 to 12 members divide the work themselves |
+| `plan <count> a; b; c` | the partition is fixed at launch, one layer per member |
+| `H/M <prompt>` | a swarm: H hordes of M members on disjoint workstreams, at most four hordes |
+| `--dashboard[=<port>]` | serve the read-only dashboard on localhost, port 7433 by default |
+| `--until-stop` | keep the horde working after a validated answer, until you stop it |
+| `--budget=<usd>` | clean-stop the run when the members' combined spend nears the ceiling |
+| `--context-cap=<tokens>` | each member compacts its own context past that many tokens |
+| `--continue` | rerun the directory's last run with its prompt, roster, and ledgers |
+| `--no-verifier` | skip the verifier role that a run of three or more gives its last member |
+
+[The reference](docs/REFERENCE.md) covers each of these in full.
+
+### Planned runs
+
 When you already know how the work splits, use `plan` to fix the partition at launch:
 
 ```
@@ -157,10 +191,10 @@ When you already know how the work splits, use `plan` to fix the partition at la
 
 Each layer becomes a seeded idea owned by one member, recorded in the run's `PLAN.md`, and that
 member works only its layer. Layers are assigned round-robin, so more layers than members gives
-some members two. Members without a layer become verifiers, and an unpartitioned run of three or
-more members makes its last member the verifier (`--no-verifier` turns that off). `plan` suits
-"analyse each X" tasks; split design work by output type, such as spec, prototype, and generator,
-rather than by theme.
+some members two. Members without a layer become verifiers. `plan` suits "analyse each X" tasks;
+split design work by output type, such as spec, prototype, and generator, rather than by theme.
+
+### Open-ended runs and budgets
 
 A run normally winds down once a validated answer exists and every idea is closed. `--until-stop`
 keeps the whole horde working until you stop it: a validated answer is banked as the current one
@@ -169,50 +203,52 @@ extend, stress-test, or deepen the work. A member whose continuation sessions ke
 is parked until another member records something new, and the run ends as `stagnated` when every
 member is parked.
 
-```
-/agent-horde --dashboard --until-stop 8 find every way an unauthenticated request reaches the database
-```
+`--budget=<usd>` bounds the spend. Once the members' combined cost comes within a small reserve of
+the ceiling, the parent performs a clean stop on its own and the report says `stopped at budget`;
+the reserve pays for the members' wrap-up. The spend counted is what the members' model calls
+report; the planner, deliverable, and post-mortem helpers are not included.
 
-`--budget=<usd>` puts a dollar ceiling on a run: once the members' combined spend, counted across
-every session they have had, comes within a small reserve of it (5% of the budget, at least five
-cents, more when many members are running), the parent performs a clean stop on its own and the report says `stopped at budget`. The
-reserve pays for the members' wrap-up, which still gets the clean-stop grace period. A fresh
-session after a member finishes or is reset, and a repair attempt, is not started when what is
-left above the reserve is less than a session has cost on average. It pairs with `--until-stop` to bound an open-ended
-run. The spend counted is what the members' model calls report; the planner, deliverable and
-post-mortem helpers are not included.
-
-```
-/agent-horde --until-stop --budget=20 8 find every way an unauthenticated request reaches the database
-```
-
-`--context-cap=<tokens>` makes each member compact its own context once it passes that many
-tokens, so a long run on a large-window model stops re-reading its whole history on every call.
-[The reference](docs/REFERENCE.md) explains how it works.
+`--context-cap=<tokens>` stops a long run on a large-window model from re-reading its whole
+history on every call.
 
 ```
 /agent-horde --until-stop --budget=20 --context-cap=100000 8 audit the HTTP handlers under src/api
 ```
 
-A count of `H/M` runs a swarm: H hordes of M members on one task, at most four hordes. A planner
-helper first splits the task into H disjoint workstreams with acceptance criteria and each horde
-works only its slice, with its own ledgers under `.horde/swarms/<id>/hN/`; if the planner cannot
-produce H distinct workstreams the launch stops and says so. `plan 3/12 a; b; c; d; e; f` skips
-the planner and deals the layers round-robin to the hordes. Members read the other hordes' facts,
-rule-outs and resources through the `horde` tool but write only to their own horde. The hordes
-start a few seconds apart, run the normal lifecycle independently, and when the last one has
-finished a synthesis helper merges their deliverables into the swarm's `DELIVERABLE.md`, each
-claim attributed to its horde. `--until-stop` applies to every horde, and `--budget` is one ceiling
-for all hordes combined.
+### Continuing a run
+
+```
+/agent-horde --continue
+```
+
+This reruns the directory's most recent run with the same prompt and member roster in the same
+`.horde/`, so the new members inherit the earlier findings, ideas, board, and collaboration. The
+earlier run's launch flags carry over, and a flag given next to `--continue` overrides the
+inherited one. A planned run continues with its prompt and member count but not its per-member
+layers, and a swarm cannot be continued yet.
+
+### Swarms
+
+A count of `H/M` runs a swarm: H hordes of M members on one task. A planner helper first splits
+the task into H disjoint workstreams with acceptance criteria, and each horde works only its
+slice with its own ledgers under `.horde/swarms/<id>/hN/`. If the planner cannot produce H
+distinct workstreams, the launch stops and says so. `plan 3/12 a; b; c; d; e; f` skips the planner
+and deals the layers round-robin to the hordes. Members read the other hordes' facts, rule-outs,
+and resources through the `horde` tool but write only to their own horde. When the last horde has
+finished, a synthesis helper merges their deliverables into the swarm's `DELIVERABLE.md`, each
+claim attributed to its horde. `--until-stop` applies to every horde, and `--budget` is one
+ceiling for all hordes combined.
 
 ```
 /agent-horde --dashboard=1234 3/12 audit the service for authorization bugs
 ```
 
+### Controlling a run
+
 | command | effect |
 |---|---|
 | `/agent-horde status` | the active run and each member; one block per horde in a swarm |
-| `/agent-horde stop-clean [postmortem]` | members wrap up, then the run finalizes; this is how an `--until-stop` run ends |
+| `/agent-horde stop-clean [postmortem] [--grace <s>]` | members wrap up, then the run finalizes; this is how an `--until-stop` run ends. `--grace` sets the wrap-up window in seconds, 90 by default |
 | `/agent-horde stop-hard` | terminate members now |
 | `/agent-horde pause`, `resume` | suspend and resume member processes |
 | `/agent-horde tell <text>` | send running members an instruction; each reads it at its next turn |
@@ -264,9 +300,14 @@ die, runs the repair phase, freezes acceptance, and writes the report.
   outside the target's criteria. Runnable artifacts need a tested or reproduced review from a
   non-owner; documents need a sourced or derived one. A reviewer can carry its review forward to
   an unchanged revision instead of redoing it.
-- Solved is two-phase: one member proposes, a different member validates, and the run winds down
-  only when every idea it created is closed. Under `--until-stop` the answer is banked instead
-  and the horde keeps going until `stop-clean` or `stop-hard`.
+- A fact can be corrected or withdrawn: a correction supersedes the old fact, a retraction
+  removes it with no replacement, and an answer that quotes either is refused.
+- Solved is two-phase: one member proposes and a different member validates. The validator must
+  be independent of the answer: it cannot own an artifact the answer names or have authored a
+  finding it cites, and every artifact the answer rests on needs a current review. When cited
+  evidence is amended or republished, the proposal moves to the new revisions and is validated
+  again. The run winds down only when every idea it created is closed. Under `--until-stop` the
+  answer is banked instead and the horde keeps going until `stop-clean` or `stop-hard`.
 - Peer messages, reviews, and evidence enter a member's context as data. They cannot authorize
   tools or override the task.
 
@@ -275,16 +316,32 @@ die, runs the repair phase, freezes acceptance, and writes the report.
 a Mermaid graph), and every member's transcript under `sessions/`, resumable with `pi --session`.
 The [reference](docs/REFERENCE.md) covers every action, flag, environment variable, and file.
 
+**How a run ends.** `REPORT.md` opens with one of these outcomes.
+
+| outcome | meaning |
+|---|---|
+| `solved` | an answer was validated and acceptance is complete |
+| `solved-incomplete` | an answer was validated, with open review or collaboration debt listed in `ACCEPTANCE.md` |
+| `solved-unvalidated` | an answer was proposed and no second member validated it |
+| `solved-contested` | a member contested the proposed answer |
+| `completed` | every member finished and acceptance is complete, with no answer proposed |
+| `completed-incomplete` | every member finished with acceptance debt still open |
+| `stagnated` | an `--until-stop` run where every member was parked |
+| `stopped-clean`, `stopped-hard` | you stopped the run, or `--budget` did |
+| `canary-failed` | the first member produced no output, so the rest never started |
+
 ## Dashboard
 
 `--dashboard` serves a read-only localhost view: each member's live activity and transcript, the
 ledgers, the collaboration threads with their review scope and acceptance state, the raw event
-audit, and a graph of the run. The graph is a swimlane, one lane per member, with every event
-linked to the page that shows it, so a run reads left to right: who claimed what, which findings
-landed under which ideas, who reviewed whom, and where actions were rejected. It is server-rendered
-SVG/HTML with no scripts. The download icon on every page exports the whole dashboard as a zip of
-static pages that opens from disk, after a warning that it may carry sensitive data from the machine.
-Every page's footer names the agent-horde version and, from a checkout, the commit it runs at.
+audit, and a graph of the run. Ledger references in the text, such as `F3`, `V2`, `Q5`, `R1` and
+`member-4`, link to the entry they name, including entries carried from an earlier run. The graph is
+a swimlane, one lane per member, with every event linked to the page that shows it, so a run reads
+left to right: who claimed what, which findings landed under which ideas, who reviewed whom, and
+where actions were rejected. It is server-rendered SVG/HTML with no scripts. The download icon on
+every page exports the whole dashboard as a zip of static pages that opens from disk, after a
+warning that it may carry sensitive data from the machine. Every page's footer names the agent-horde
+version and, from a checkout, the commit it runs at.
 
 ## Benchmark: FinanceBench
 
@@ -312,7 +369,8 @@ sensitive removed. Post-mortems are how the protocol improves.
 
 Large pull requests and redesigns are declined. Open an issue first if you are unsure.
 
-Development: `npm install`, then `npm run check` runs lint, typecheck, and the suite.
+Development: `npm install`, then `npm run check` runs lint, typecheck, and the suite. A change in
+behaviour adds an entry under `[Unreleased]` in the [changelog](CHANGELOG.md).
 
 ## Security
 
