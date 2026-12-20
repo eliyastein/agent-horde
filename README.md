@@ -9,11 +9,15 @@
 <p align="center">
   <a href="https://agent-horde.dev"><img src="https://img.shields.io/badge/website-agent--horde.dev-ff6b1a" alt="project website"></a>
   <a href="https://www.npmjs.com/package/agent-horde"><img src="https://img.shields.io/npm/v/agent-horde" alt="npm version"></a>
+  <a href="https://www.npmjs.com/package/agent-horde"><img src="https://img.shields.io/npm/dm/agent-horde" alt="npm downloads per month"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue" alt="MIT license"></a>
   <img src="https://img.shields.io/badge/node-%3E%3D20-brightgreen" alt="Node 20 or newer">
+  <img src="https://img.shields.io/badge/dependencies-0-brightgreen" alt="no runtime dependencies">
   <a href="https://pi.dev/packages"><img src="https://img.shields.io/badge/pi-package-6f42c1" alt="pi package"></a>
   <a href="https://github.com/eliyastein/agent-horde/issues"><img src="https://img.shields.io/github/issues/eliyastein/agent-horde" alt="open issues"></a>
   <a href="https://github.com/eliyastein/agent-horde/stargazers"><img src="https://img.shields.io/github/stars/eliyastein/agent-horde?style=flat" alt="stars"></a>
+  <a href="https://github.com/eliyastein/agent-horde/commits/main"><img src="https://img.shields.io/github/last-commit/eliyastein/agent-horde" alt="last commit"></a>
+  <a href="#benchmark-financebench"><img src="https://img.shields.io/badge/FinanceBench-89.3%25-ff6b1a" alt="FinanceBench strict score 89.3%"></a>
 </p>
 
 ## Why
