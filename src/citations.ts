@@ -100,16 +100,17 @@ export function projectCorpusDir(hordeDir: string): string | undefined {
 }
 
 /**
- * Resource ids cited in `text` that no registry the member can see defines: not this horde's, not
- * a sibling horde's, not the project corpus's. A carried or sibling resource is a legitimate
- * citation, so only an id absent everywhere is returned (#193).
+ * Resource ids cited in `text` that neither this horde's registry nor the project corpus it builds
+ * on defines. A carried resource is a legitimate citation (#193). A sibling horde's registry does
+ * not count: its ids are numbered separately, members are told to cite a sibling resource by path,
+ * and the report-time checks resolve an R# against this horde alone.
  */
-export function undefinedResourceCitations(hordeDir: string, siblingDirs: string[], text: string): number[] {
+export function undefinedResourceCitations(hordeDir: string, text: string): number[] {
   const cited = [...new Set(resourceCitations(text))];
   if (cited.length === 0) return [];
   const corpus = projectCorpusDir(hordeDir);
   const known = new Set<number>();
-  for (const dir of [hordeDir, ...siblingDirs, ...(corpus ? [corpus] : [])]) {
+  for (const dir of [hordeDir, ...(corpus ? [corpus] : [])]) {
     for (const resource of listResources(dir)) known.add(resource.id);
   }
   return cited.filter((id) => !known.has(id));
