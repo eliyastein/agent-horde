@@ -11,6 +11,14 @@ Notable changes to agent-horde. The format follows Keep a Changelog; versions fo
   can fix the citation while it is still working. In a swarm horde the note adds that a sibling
   horde's resource is cited by its path (#193).
 
+### Fixed
+
+- A swarm horde dealt fewer plan layers than it has members works them as one shared workstream.
+  Members are told the horde's workstream once, numbered by horde, instead of one member also
+  being told it owns "workstream 1" and every other member being made a verifier; PLAN.md marks the
+  layers as shared, the seeded ideas stay open for members to split, and the last member verifies
+  only in a horde of three or more (#146).
+
 ## [0.9.0] - 2026-12-16
 
 ### Added

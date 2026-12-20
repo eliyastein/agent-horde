@@ -11,6 +11,7 @@ at one problem beat a single linear one: research, audits, design exploration, R
 /agent-horde [--dashboard[=<port>]] [--no-verifier] [--until-stop] [--budget=<usd>]
              [--context-cap=<tokens>] <count> <prompt>
 /agent-horde plan [--dashboard] <count> <layer; layer; ...>
+/agent-horde --continue                              rerun the directory's last run
 /agent-horde status [target]
 /agent-horde stop-hard [target]                      SIGTERM, SIGKILL after 5s (alias: stop)
 /agent-horde stop-clean [postmortem] [target] [--grace <s>]
