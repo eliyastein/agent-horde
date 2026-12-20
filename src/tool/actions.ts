@@ -22,7 +22,7 @@ import {
 } from "../ledger/run-signals.js";
 import { oneLine } from "../format.js";
 import type { SiblingHorde } from "../member.js";
-import { validateFindingResourceCitations } from "../citations.js";
+import { undefinedResourceCitations, validateFindingResourceCitations } from "../citations.js";
 import { idleHint } from "./hints.js";
 import type { HordeToolParams } from "./params.js";
 import { COLLABORATION_ACTIONS, runCollaborationAction } from "./collaboration-actions.js";
@@ -227,7 +227,19 @@ async function findingAction(ctx: ActionContext): Promise<ActionResult> {
     };
   }
   const advisory = [concernAdvisory, overlapAdvisory].filter(Boolean).map((note) => `\nNote: ${note}`).join("");
-  return { text: `Recorded finding F${finding.id} [${concern}]: ${finding.title}${advisory}${unregisteredHarness(ctx, text)}`, id: finding.id };
+  return { text: `Recorded finding F${finding.id} [${concern}]: ${finding.title}${advisory}${unregisteredHarness(ctx, text)}${undefinedResourceNote(ctx, text)}`, id: finding.id };
+}
+
+/**
+ * A finding that cites an R# this horde cannot resolve is still recorded, since the citation may be
+ * a forward reference, but the receipt names the id while the member can still fix it (#193).
+ */
+function undefinedResourceNote(ctx: ActionContext, text: string): string {
+  const missing = undefinedResourceCitations(ctx.hordeDir, text);
+  if (!missing.length) return "";
+  const ids = missing.map((id) => `R${id}`).join(", ");
+  const sibling = ctx.siblings.length ? " A sibling horde's resource is cited by its path, not its R#." : "";
+  return `\nNote: ${ids} ${missing.length === 1 ? "is" : "are"} not a registered resource. Check the id with 'horde resources', or claim the resource with 'horde resource' and amend this finding to cite it.${sibling}`;
 }
 
 const HARNESS_PATH = /\bartifacts\/[\w./-]+\.(?:py|js|mjs|cjs|ts|sh|go|rs|rb|pl)\b/g;
@@ -291,7 +303,8 @@ async function amendAction(ctx: ActionContext): Promise<ActionResult> {
       `Amended F${finding.id}: ${finding.title}. Revision ${previous.slice(0, 12)} is superseded by the new text; ` +
       (ranking.length ? `ranking changed: ${ranking.join("; ")}. ` : "") +
       "reviews stay pinned to the revision they checked. " +
-      (titleChanged ? "The claim line changed, so reviewers must review again." : "Ask reviewers to reattest if what they checked is unchanged, or to review again."),
+      (titleChanged ? "The claim line changed, so reviewers must review again." : "Ask reviewers to reattest if what they checked is unchanged, or to review again.") +
+      undefinedResourceNote(ctx, params.text ?? ""),
     id: finding.id,
     previousRevision: previous,
     revision: findingRevision(finding),

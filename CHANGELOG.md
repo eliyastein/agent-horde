@@ -4,6 +4,13 @@ Notable changes to agent-horde. The format follows Keep a Changelog; versions fo
 
 ## [Unreleased]
 
+### Changed
+
+- Filing or amending a finding that cites a resource id neither this horde's registry nor the
+  project corpus defines still records it, and the receipt names the undefined `R#` so the member
+  can fix the citation while it is still working. In a swarm horde the note adds that a sibling
+  horde's resource is cited by its path (#193).
+
 ### Fixed
 
 - A swarm horde dealt fewer plan layers than it has members works them as one shared workstream.

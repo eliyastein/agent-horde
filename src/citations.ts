@@ -88,6 +88,35 @@ export function validateFindingResourceCitations(
 }
 
 /**
+ * The project `.horde` a swarm horde builds on, read from the horde directory's own location
+ * (`<project>/.horde/swarms/<id>/h<N>`); undefined for a plain run, whose horde directory is the
+ * project `.horde` itself.
+ */
+export function projectCorpusDir(hordeDir: string): string | undefined {
+  const swarmDir = path.dirname(hordeDir);
+  const swarmsDir = path.dirname(swarmDir);
+  if (!/^h\d+$/.test(path.basename(hordeDir)) || path.basename(swarmsDir) !== "swarms") return undefined;
+  return path.dirname(swarmsDir);
+}
+
+/**
+ * Resource ids cited in `text` that neither this horde's registry nor the project corpus it builds
+ * on defines. A carried resource is a legitimate citation (#193). A sibling horde's registry does
+ * not count: its ids are numbered separately, members are told to cite a sibling resource by path,
+ * and the report-time checks resolve an R# against this horde alone.
+ */
+export function undefinedResourceCitations(hordeDir: string, text: string): number[] {
+  const cited = [...new Set(resourceCitations(text))];
+  if (cited.length === 0) return [];
+  const corpus = projectCorpusDir(hordeDir);
+  const known = new Set<number>();
+  for (const dir of [hordeDir, ...(corpus ? [corpus] : [])]) {
+    for (const resource of listResources(dir)) known.add(resource.id);
+  }
+  return cited.filter((id) => !known.has(id));
+}
+
+/**
  * Resource ids a citation may name: the ones this run touched, unioned with every resource in the
  * registry. A resource carried from an earlier run is cited by id without being touched again, so
  * resolving a citation against the touched subset alone reports a present resource as missing (#172
