@@ -81,7 +81,9 @@ tools.
    requester rechecks a correction before unserved members' non-blocking threads.
    A user stop skips this phase.
 4. **Finalize.** Acceptance is frozen (`ACCEPTANCE.*`, `snapshot/`), resource cleanup commands
-   run, `SUMMARY.md` and `REPORT.md` are written, then a synthesis member writes `DELIVERABLE.md`
+   run, any process a member left running (a listener started with `nohup ... &`, found by the
+   `PI_HORDE_RUN` and `PI_HORDE_DIR` it inherited; Linux and macOS) is stopped and listed with the
+   cleanup results, `SUMMARY.md` and `REPORT.md` are written, then a synthesis member writes `DELIVERABLE.md`
    and a read-only reviewer writes `POSTMORTEM.md`. The widget shows `synthesizing` until both
    finish.
 
@@ -534,7 +536,7 @@ carries a one-line diagnosis and, when generated, the post-mortem text.
 | `PI_HORDE_DELIVERABLE` | on | `off` skips the synthesis member |
 | `PI_HORDE_POSTMORTEM` | on | `off` skips the automatic post-mortem |
 | `PI_HORDE_POSTMORTEM_MS` | 300000 | post-mortem reviewer timeout |
-| `PI_HORDE_CLEANUP` | on | `off` skips resource teardown |
+| `PI_HORDE_CLEANUP` | on | `off` skips resource teardown and leaves processes members started running |
 | `PI_HORDE_CONTEXT_CAP` | unset | member: set by the parent from `--context-cap`; the context size in tokens at which the member compacts |
 | `PI_HORDE_REMIND_CALLS` | 8 | member: tool calls between goal reminders; `0` disables |
 | `PI_HORDE_REMIND_MS` | 600000 | member: time between goal reminders; `0` disables |
@@ -605,6 +607,7 @@ run/                  the parent-side run lifecycle, sharing one HordeState
   solved.ts           two-phase SOLVED poll
   controls.ts         stop-hard, pause and resume, clean stop and its deadline
   finalize.ts         reconcile, cleanups, SUMMARY.md and REPORT.md, report message, GRAPH.md
+  reap.ts             stop processes a run's members left running at finalize
   lifecycle.ts        parent lifecycle events in events.jsonl
   synthesis.ts        deliverable, post-mortem, swarm merge and planner helper agents
   diagnosis.ts        one-line run diagnosis

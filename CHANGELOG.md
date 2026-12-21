@@ -20,6 +20,12 @@ post-mortem (#209).
 
 ### Fixed
 
+- A process a member started in the background (`nohup ... &`) no longer outlives the run.
+  It escaped both pi's cleanup of the member's bash command and the member's exit; one SSRF
+  listener in a swarm audit was still running long after the swarm finished. At finalize the run
+  now stops every process still carrying its `PI_HORDE_RUN` and `PI_HORDE_DIR`, after the
+  registered cleanup commands, and REPORT.md lists each one with the cleanup results. Linux and
+  macOS; `PI_HORDE_CLEANUP=off` turns it off with the rest of cleanup.
 - A swarm horde dealt fewer plan layers than it has members works them as one shared workstream.
   Members are told the horde's workstream once, numbered by horde, instead of one member also
   being told it owns "workstream 1" and every other member being made a verifier; PLAN.md marks the
