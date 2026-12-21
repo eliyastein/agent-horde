@@ -4,7 +4,7 @@ import { loadCollaborationReport } from "../collaboration-report.js";
 import { openMessages } from "../ledger/collaboration.js";
 import { postBoard } from "../ledger/board.js";
 import { unsettledFactCitations } from "../ledger/facts.js";
-import { answerObjection, answerOmittedFor, answerStaleChanges, answerStaleFor, repinnedCitations, unverifiedFindings } from "../ledger/findings.js";
+import { answerObjection, answerOmittedFor, answerStaleChanges, answerStaleFor, repinnedCitations, unverifiedFindings, verificationDebtMessage } from "../ledger/findings.js";
 import { listIdeas } from "../ledger/ideas.js";
 import {
   archiveSolved, carryConfirmation, clearCleanStop, clearSolved, contestBlockers, readSolvedState, reopenSolved,
@@ -297,19 +297,12 @@ function verificationPending(run: HordeRun, othersRunning: boolean): boolean {
   if (pending.length === 0 || !othersRunning || allowUnverified) return false;
   if (!run.solvedVerificationNotice) {
     run.solvedVerificationNotice = true;
-    const ids = pending.map((finding) => `F${finding.id}`).join(", ");
     safeNotify(
       run,
       `horde ${run.id}: solved pending verification of ${pending.length} finding(s)`,
       "info",
     );
-    void postBoard(
-      run.hordeDir,
-      "parent",
-      `SOLVED is pending, but ${pending.length} finding(s) have no independent ` +
-        `reproduction: ${ids}. Show the verifier the pending queue; set ` +
-        `PI_HORDE_ALLOW_UNVERIFIED=1 to accept them unverified.`,
-    );
+    void postBoard(run.hordeDir, "parent", verificationDebtMessage(run.hordeDir, run.id, pending));
   }
   return true;
 }
