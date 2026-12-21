@@ -14,9 +14,12 @@ post-mortem (#209).
   can fix the citation while it is still working. In a swarm horde the note adds that a sibling
   horde's resource is cited by its path (#193).
 - A review whose `unchecked` text says it lies outside the claim or criteria now carries a receipt
-  note pointing the reviewer at `limits`, and the `unchecked` / `limits` descriptions each carry an
-  example. Coverage is still graded from the field, not from prose, so such a review stays limited
-  until it is re-recorded with the disclosure in `limits` (#207 item 1, #209).
+  note pointing the reviewer at `limits`. The member prompt and the `unchecked` / `limits`
+  descriptions now sort a gap by what the target asserts: a consequence the claim states but the
+  reviewer did not observe (a quota hit, a platform effect) is `unchecked` even when checking it
+  needs a deployment the reviewer lacks, and `limits` holds caveats on what was checked. Coverage
+  is still graded from the field, not from prose, so such a review stays limited until it is
+  re-recorded with the disclosure in `limits` (#207 item 1, #209).
 
 ### Fixed
 

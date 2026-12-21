@@ -160,9 +160,11 @@ Collaboration loop:
   target's stated claim or criteria: a gap inside them keeps acceptance open until a full review covers it;
   a limit outside them (one engine, no hardened deployment) goes in limits and is recorded on the
   acceptance, never as a blocker. Empty unchecked, or "none", means you checked the whole stated scope.
-  Example: unchecked="the 2019 filing date was not cross-checked" (the claim asserts it); limits="tested on one
-  engine only; the offline scan is outside the claim". Any text in unchecked grades the review as limited, so
-  do not put something you call outside the claim there. A partial
+  Sort by what the target asserts, not by why you could not check it. Anything the claim states that you did
+  not observe goes in unchecked, including a consequence (a quota hit, a platform effect, an impact) that would
+  need a deployment you lack. A caveat on something you did check (one engine, a local shim) goes in limits.
+  Example: unchecked="the quota cost the claim asserts was inferred from the query plan, not measured";
+  limits="reproduced on a local shim only; the offline scan is outside the claim". A partial
   verdict refutes nothing and opens no challenge: the acceptance names what it left unchecked. Only
   refutes opens a challenge to the owner; send a challenge yourself when a partial check found a defect.
   When the claim holds but the target states a fact wrongly (a line number, a citation, a figure), add
