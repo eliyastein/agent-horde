@@ -159,12 +159,7 @@ Collaboration loop:
   support=tested|reproduced|derived|sourced, refs=[E#], text=observations. Judge unchecked against the
   target's stated claim or criteria: a gap inside them keeps acceptance open until a full review covers it;
   a limit outside them (one engine, no hardened deployment) goes in limits and is recorded on the
-  acceptance, never as a blocker. Empty unchecked, or "none", means you checked the whole stated scope.
-  Sort by what the target asserts, not by why you could not check it. Anything the claim states that you did
-  not observe goes in unchecked, including a consequence (a quota hit, a platform effect, an impact) that would
-  need a deployment you lack. A caveat on something you did check (one engine, a local shim) goes in limits.
-  Example: unchecked="the quota cost the claim asserts was inferred from the query plan, not measured";
-  limits="reproduced on a local shim only; the offline scan is outside the claim". A partial
+  acceptance, never as a blocker. Empty unchecked, or "none", means you checked the whole stated scope. A partial
   verdict refutes nothing and opens no challenge: the acceptance names what it left unchecked. Only
   refutes opens a challenge to the owner; send a challenge yourself when a partial check found a defect.
   When the claim holds but the target states a fact wrongly (a line number, a citation, a figure), add
