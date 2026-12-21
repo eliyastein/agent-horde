@@ -37,6 +37,7 @@ import { framedReportSections, reconcilePostmortem, reportText, runReportMarkdow
 import { buildRunGraph } from "../run-graph.js";
 import { runGraphMarkdown } from "../run-graph-mermaid.js";
 import type { CleanupStatus, ReportResource, RunReportInput } from "../prompt.js";
+import { stopLabelFor } from "./controls.js";
 import { buildDiagnosis } from "./diagnosis.js";
 import { recordLifecycle, recordPhase } from "./lifecycle.js";
 import { reapRunProcesses } from "./reap.js";
@@ -47,6 +48,8 @@ import { REPORT_TYPE, refreshRun, reportDetails, safeNotify } from "./ui.js";
 
 /** Most deliverable warnings shown inline; REPORT.md keeps the full list. */
 const INLINE_WARNING_CAP = 12;
+/** Stops on a limit set before the run started, which are reviewed like a completion. */
+const LIMIT_STOPS = new Set([stopLabelFor("budget"), stopLabelFor("deadline")]);
 
 /** The ledger state a finished run is reported from. */
 interface RunLedgers {
@@ -575,11 +578,14 @@ async function synthesize(
   reportInput: RunReport,
   now: number,
 ): Promise<void> {
-  // A solved run is an early success, not an abort, so it still gets the
-  // automatic post-mortem; only a genuine user stop suppresses it.
+  // A solved run is an early success, and a budget or deadline stop is a limit the operator set
+  // up front, so both still get the automatic post-mortem; only a stop issued by hand suppresses
+  // it. A member keeps the label of the first stop that reached it, so a stop-hard during the
+  // budget wind-down does not count as the reason the run ended.
+  const limitStop = run.members.some((m) => m.stoppedBy !== undefined && LIMIT_STOPS.has(m.stoppedBy));
   const autoPostmortem =
     process.env.PI_HORDE_POSTMORTEM !== "off" &&
-    (run.userStop !== true || run.solved !== undefined);
+    (run.userStop !== true || run.solved !== undefined || limitStop);
   const wantPostmortem = run.postmortemFlag === true || autoPostmortem;
   const hardStop = run.cleanStopNames.length === 0 && run.userStop === true;
   const wantDeliverable = process.env.PI_HORDE_DELIVERABLE !== "off" && !hardStop;

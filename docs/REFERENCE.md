@@ -110,7 +110,8 @@ the return, and a `stop-hold` event records it. The deadline also grants one
 unfinished ideas return to the open pool.
 
 A clean stop still produces the deliverable; add `postmortem` to also run the reviewer. Runs
-that end on their own (all members finished, solved, canary or provider failure) get both.
+that end on their own (all members finished, solved, canary or provider failure) or on a deadline
+or budget stop get both; a stop-hard during that wind-down does not cancel the post-mortem.
 `PI_HORDE_MAX_MINUTES` forces a clean stop at a wall-clock deadline, reported as
 `stopped at deadline`. `--budget=<usd>` forces one when the members' combined spend comes within
 the wrap-up reserve of that many dollars, reported as `stopped at budget`; in a swarm the ceiling
