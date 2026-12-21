@@ -2,6 +2,9 @@
 // workstream. No member is told it alone owns "workstream 1" while the horde note numbers the
 // workstream by horde, and the members without a layer are not all turned into verifiers.
 import assert from "node:assert/strict";
+import * as fs from "node:fs";
+import * as os from "node:os";
+import * as path from "node:path";
 import { createJiti, DEPS, PI } from "./harness.mjs";
 
 const jiti = createJiti(import.meta.url, {
@@ -13,9 +16,11 @@ const jiti = createJiti(import.meta.url, {
     typebox: `${DEPS}/typebox/build/index.mjs`,
   },
 });
-const { assignRoles, defaultRoles, planMarkdown, sharesLayers } = await jiti.import("../src/run/setup.ts");
+const { assignRoles, defaultRoles, planMarkdown, seedRun, sharesLayers } = await jiti.import("../src/run/setup.ts");
 const { VERIFIER_ROLE } = await jiti.import("../src/prompt.ts");
 const { sliceNote } = await jiti.import("../src/member.ts");
+const { initHordeDir } = await jiti.import("../src/ledger/files.ts");
+const { listIdeas } = await jiti.import("../src/ledger/ideas.ts");
 
 // Only a swarm horde with fewer layers than members shares them.
 assert.equal(sharesLayers(4, ["recon"], 3), true, "one layer across three members of a swarm horde is shared");
@@ -51,5 +56,24 @@ assert.doesNotMatch(plan, /owner member-/);
 const partitioned = planMarkdown("r", ["a", "b"], 2);
 assert.match(partitioned, /^2 workstreams across 2 members\.$/m);
 assert.match(partitioned, /^- layer 1 \(owner member-1\): a\n- layer 2 \(owner member-2\): b$/m);
+
+// Seeding a run: a shared layer's idea stays open for members to split, an owned layer's idea is
+// claimed for its owner.
+const seeded = async (hordes) => {
+  const cwd = fs.mkdtempSync(path.join(os.tmpdir(), "horde-swarm-shared-layer-"));
+  const hordeDir = initHordeDir(cwd);
+  const runDir = path.join(hordeDir, "runs", "r1");
+  fs.mkdirSync(runDir, { recursive: true });
+  await seedRun({ hordeDir, runDir, id: "r1", prompt: "shared layer fixture", plan: ["recon"], count: 3, hordes });
+  const result = { ideas: listIdeas(hordeDir), plan: fs.readFileSync(path.join(runDir, "PLAN.md"), "utf-8") };
+  fs.rmSync(cwd, { recursive: true, force: true });
+  return result;
+};
+const swarmHorde = await seeded(4);
+assert.deepEqual(swarmHorde.ideas.map((idea) => [idea.text, idea.owner]), [["recon", undefined]], "a shared layer's idea is left unclaimed");
+assert.match(swarmHorde.plan, /shared by all members/);
+const plainRun = await seeded(1);
+assert.deepEqual(plainRun.ideas.map((idea) => [idea.text, idea.owner]), [["recon", "member-1"]], "a plain plan run still claims the layer for its owner");
+assert.match(plainRun.plan, /owner member-1/);
 
 console.log("PASS: horde-swarm-shared-layer-test");

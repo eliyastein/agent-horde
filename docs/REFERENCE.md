@@ -11,6 +11,7 @@ at one problem beat a single linear one: research, audits, design exploration, R
 /agent-horde [--dashboard[=<port>]] [--no-verifier] [--until-stop] [--budget=<usd>]
              [--context-cap=<tokens>] <count> <prompt>
 /agent-horde plan [--dashboard] <count> <layer; layer; ...>
+/agent-horde --continue                              rerun the directory's last run
 /agent-horde status [target]
 /agent-horde stop-hard [target]                      SIGTERM, SIGKILL after 5s (alias: stop)
 /agent-horde stop-clean [postmortem] [target] [--grace <s>]
@@ -80,7 +81,9 @@ tools.
    requester rechecks a correction before unserved members' non-blocking threads.
    A user stop skips this phase.
 4. **Finalize.** Acceptance is frozen (`ACCEPTANCE.*`, `snapshot/`), resource cleanup commands
-   run, `SUMMARY.md` and `REPORT.md` are written, then a synthesis member writes `DELIVERABLE.md`
+   run, any process a member left running (a listener started with `nohup ... &`, found by the
+   `PI_HORDE_RUN` and `PI_HORDE_DIR` it inherited; Linux and macOS) is stopped and listed with the
+   cleanup results, `SUMMARY.md` and `REPORT.md` are written, then a synthesis member writes `DELIVERABLE.md`
    and a read-only reviewer writes `POSTMORTEM.md`. The widget shows `synthesizing` until both
    finish.
 
@@ -107,7 +110,8 @@ the return, and a `stop-hold` event records it. The deadline also grants one
 unfinished ideas return to the open pool.
 
 A clean stop still produces the deliverable; add `postmortem` to also run the reviewer. Runs
-that end on their own (all members finished, solved, canary or provider failure) get both.
+that end on their own (all members finished, solved, canary or provider failure) or on a deadline
+or budget stop get both; a stop-hard during that wind-down does not cancel the post-mortem.
 `PI_HORDE_MAX_MINUTES` forces a clean stop at a wall-clock deadline, reported as
 `stopped at deadline`. `--budget=<usd>` forces one when the members' combined spend comes within
 the wrap-up reserve of that many dollars, reported as `stopped at budget`; in a swarm the ceiling
@@ -295,7 +299,7 @@ from the same actor as an idempotent retry. The parent appends its own lifecycle
 | `solved`, `confirm-solved`, `contest-solved` | propose, validate, or refute the goal answer |
 | `message`, `inbox`, `ack`, `respond`, `resolve`, `defer` | targeted threads: question, blocker, review-request, challenge, handoff, decision |
 | `attach` | add supporting, contradicting, or extending evidence to a target |
-| `review` | record a revision-pinned check with explicit `checked` and `unchecked` (in-criteria gaps) scope, `limits` outside the criteria, a verdict, and evidence refs; `evidenceText` attaches and reviews in one call; `correction` names a factual error for the owner to fix and opens a blocking request to it whatever the verdict |
+| `review` | record a revision-pinned check with explicit `checked` and `unchecked` (in-criteria gaps) scope, `limits` outside the criteria, a verdict, and evidence refs; `evidenceText` attaches and reviews in one call; `correction` names a factual error for the owner to fix and opens a blocking request to it whatever the verdict; when `unchecked` text says it lies outside the claim or criteria, the receipt carries a `note` pointing at `limits` (the review still grades limited until it is re-recorded) |
 | `reattest` | carry your earlier review of F#/A# forward to its current revision, with evidence that what you checked is unchanged; refused across a changed artifact criteria or kind, a changed finding claim line, or a revision no `amend` started from |
 | `artifact` | publish a file under `artifacts/` with `artifactKind`, `criteria`, and revision-pinned `dependsOn`; republishing a revision other artifacts pin needs `text` naming the change |
 | `resource-state` | publish building, ready, broken, or retired state with a lease, ports, and health evidence |
@@ -327,7 +331,9 @@ from the same actor as an idempotent retry. The parent appends its own lifecycle
   validated and every idea this run created or its members hold is done or ruled out. With no
   other member running, or no validation within `PI_HORDE_SOLVED_CONFIRM_MS`, an uncontested
   proposal commits as `solved-unvalidated`. Findings no other member reproduced hold wind-down
-  while other members run, unless `PI_HORDE_ALLOW_UNVERIFIED=1`. A proposal pins the revision of
+  while other members run, unless `PI_HORDE_ALLOW_UNVERIFIED=1`. The hold's board post names which
+  state each pending finding is in (no review, a review with open in-claim gaps, or a refuting
+  review) and offers the override only when something is unreviewed. A proposal pins the revision of
   every finding and artifact it cites. An answer that cites a superseded F# or quotes a provisional
   T# is refused at `solved` and at `confirm-solved`; a pending proposal whose cited finding is
   superseded or amended later, or whose cited A# is republished, is withdrawn (`solved-withdrawn`)
@@ -362,7 +368,10 @@ from the same actor as an idempotent retry. The parent appends its own lifecycle
   disclosures outside the criteria and is recorded on the acceptance (`Accepted with limits` in
   ACCEPTANCE.md and COLLABORATION.md), never as a blocker. A `partially-supports` verdict refutes
   nothing and opens no challenge: the acceptance names the review and what it left unchecked, and
-  another member's full-scope review settles it. Only `refutes` opens a challenge. Changing
+  another member's full-scope review settles it. When the finding is amended afterwards, the
+  earlier-revision `partially-supports` stays an acceptance issue, quoting what the review recorded,
+  until its reviewer reviews or reattests the amended revision or a full-scope review of it
+  exists. Only `refutes` opens a challenge. Changing
   criteria or dependencies needs changed bytes and a fresh review; republishing a revision that
   other artifacts pin needs `text` naming the change, and the owner of each dependent is handed a
   repin request when a pinned dependency is superseded or re-hashed. `reattest` carries a
@@ -528,7 +537,7 @@ carries a one-line diagnosis and, when generated, the post-mortem text.
 | `PI_HORDE_DELIVERABLE` | on | `off` skips the synthesis member |
 | `PI_HORDE_POSTMORTEM` | on | `off` skips the automatic post-mortem |
 | `PI_HORDE_POSTMORTEM_MS` | 300000 | post-mortem reviewer timeout |
-| `PI_HORDE_CLEANUP` | on | `off` skips resource teardown |
+| `PI_HORDE_CLEANUP` | on | `off` skips resource teardown and leaves processes members started running |
 | `PI_HORDE_CONTEXT_CAP` | unset | member: set by the parent from `--context-cap`; the context size in tokens at which the member compacts |
 | `PI_HORDE_REMIND_CALLS` | 8 | member: tool calls between goal reminders; `0` disables |
 | `PI_HORDE_REMIND_MS` | 600000 | member: time between goal reminders; `0` disables |
@@ -599,6 +608,7 @@ run/                  the parent-side run lifecycle, sharing one HordeState
   solved.ts           two-phase SOLVED poll
   controls.ts         stop-hard, pause and resume, clean stop and its deadline
   finalize.ts         reconcile, cleanups, SUMMARY.md and REPORT.md, report message, GRAPH.md
+  reap.ts             stop processes a run's members left running at finalize
   lifecycle.ts        parent lifecycle events in events.jsonl
   synthesis.ts        deliverable, post-mortem, swarm merge and planner helper agents
   diagnosis.ts        one-line run diagnosis

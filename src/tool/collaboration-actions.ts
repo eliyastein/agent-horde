@@ -3,7 +3,7 @@ import * as path from "node:path";
 import { dataNonce, frameData } from "../envelope.js";
 import { listFindingsForRun } from "../ledger/findings.js";
 import { requireParam, requireText } from "../ledger/files.js";
-import { collaborationState, hasUncheckedScope, openMessages, projectCollaboration } from "../ledger/collaboration.js";
+import { collaborationState, declaresOutOfClaim, hasUncheckedScope, openMessages, projectCollaboration } from "../ledger/collaboration.js";
 import type { ArtifactRecord, CollaborationState, PeerMessage } from "../ledger/collaboration.js";
 import { readEvents, transactEvent } from "../ledger/events.js";
 import type { EventContext, EventDraft } from "../ledger/events.js";
@@ -269,7 +269,12 @@ function recordReview(c: CollaborationCommand): EventDraft {
   // names and a full review settles. A refutation is an objection the owner must answer, and so is
   // a named factual correction: two wrong line citations in a supporting review shipped unchanged.
   const objection = p.verdict === "refutes" ? text : correction ? `Correction requested in V${seq}: ${correction}` : undefined;
-  return { payload: { ...(evidenceRecord ? { evidenceRecord } : {}), review: { id: `V${seq}`, actor: ctx.actor, target, revision: info.revision,
+  // `unchecked` is graded from its presence, so a disclosure the reviewer calls out-of-claim would still
+  // read as limited coverage. The tool cannot tell which field the prose belongs in; say so on the receipt (#207).
+  const outOfClaimNote = hasUncheckedScope(p.unchecked) && declaresOutOfClaim(p.unchecked)
+    ? { note: `V${seq}: your unchecked text says it lies outside the claim or criteria. unchecked is for gaps inside the stated claim and grades this review as limited coverage; disclosures outside it belong in limits, which the acceptance records without limiting the review. If that is what you meant, record the review again with it in limits and unchecked empty or "none" (your latest review of the revision is the one that counts).` }
+    : {};
+  return { payload: { ...(evidenceRecord ? { evidenceRecord } : {}), ...outOfClaimNote, review: { id: `V${seq}`, actor: ctx.actor, target, revision: info.revision,
     verdict: p.verdict, support: p.support, checked, unchecked: p.unchecked, ...(limits ? { limits } : {}),
     ...(correction ? { correction } : {}), text, evidence: refs },
     ...completeAssignedReview(c, target, `V${seq}`, text, refs),

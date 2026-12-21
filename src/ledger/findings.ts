@@ -2,7 +2,7 @@ import * as fs from "node:fs";
 import { createHash } from "node:crypto";
 import { collaborationState, hasUncheckedScope, latestArtifactReviews } from "./collaboration.js";
 import type { ArtifactRecord, PeerMessage, ReviewRecord } from "./collaboration.js";
-import { formatClock } from "../format.js";
+import { formatClock, oneLine } from "../format.js";
 import { RUN_HEADING } from "./board.js";
 import { registerConcern } from "./concerns.js";
 import { appendEntry, hordePaths, neutralizeHeadings, requireConclusion, requireText, writeFileAtomic } from "./files.js";
@@ -872,6 +872,25 @@ export function findingReviewState(entry: FindingEntry, reviews: ReviewRecord[] 
   return { status, reviews: current, openRequests };
 }
 
+/**
+ * Earlier-revision `partially-supports` verdicts the current revision never answered. Reviews are
+ * pinned to a revision, so amending any sentence of the finding drops a reviewer's earlier partial
+ * verdict out of every current-revision view, including a non-reproducing arm named in its text,
+ * though it refuted nothing and opened no challenge (#207). The verdict is answered once its own
+ * reviewer reviews or reattests the current revision; a full-scope review settles it too, which the
+ * caller checks through `findingReviewState`.
+ */
+export function carriedPartialReviews(entry: FindingEntry, reviews: ReviewRecord[]): ReviewRecord[] {
+  const target = `F${entry.id}`;
+  const revision = findingRevision(entry);
+  const reviewedNow = new Set(reviews.filter((r) => r.target === target && r.revision === revision).map((r) => r.actor));
+  const latestEarlier = new Map<string, ReviewRecord>();
+  for (const r of reviews) {
+    if (r.target === target && r.revision !== revision && r.actor !== entry.author) latestEarlier.set(r.actor, r);
+  }
+  return [...latestEarlier.values()].filter((r) => r.verdict === "partially-supports" && !reviewedNow.has(r.actor));
+}
+
 /** A disclosed limitation is not a request to repeat the same member's check. */
 export function pendingReviewsForMember(hordeDir: string, runId: string, member: string): FindingEntry[] {
   const state = collaborationState(hordeDir, runId);
@@ -897,6 +916,41 @@ export function unverifiedFindings(hordeDir: string, runId: string): FindingEntr
   return listFindingsForRun(hordeDir, runId).filter((entry) => {
     return ["unreviewed", "limited", "disputed"].includes(findingReviewState(entry, state.reviews, state.messages).status);
   });
+}
+
+/**
+ * The wind-down hold's board post. `unverifiedFindings` lumps three review states together, and the
+ * message must not: a finding nobody reviewed is the only one the unverified override fits, while a
+ * finding whose review left in-claim gaps, or that a review refuted, has already been looked at and
+ * needs a full-scope review or an answer to the challenge instead (#207).
+ */
+export function verificationDebtMessage(hordeDir: string, runId: string, pending: FindingEntry[]): string {
+  const state = collaborationState(hordeDir, runId);
+  const unreviewed: string[] = [];
+  const gaps: string[] = [];
+  const refuted: string[] = [];
+  for (const finding of pending) {
+    const { status, reviews } = findingReviewState(finding, state.reviews, state.messages);
+    const latest = [...new Map(reviews.map((r) => [r.actor, r])).values()];
+    if (status === "disputed") {
+      refuted.push(`F${finding.id} (${latest.filter((r) => r.verdict === "refutes").map((r) => `${r.id} by ${r.actor}`).join(", ")})`);
+    } else if (status === "limited") {
+      const named = latest.map((r) => `${r.id} by ${r.actor} ${hasUncheckedScope(r.unchecked) ? `left unchecked: ${oneLine(r.unchecked, 80)}` : r.verdict}`);
+      gaps.push(`F${finding.id} (${named.join("; ")})`);
+    } else {
+      unreviewed.push(`F${finding.id}`);
+    }
+  }
+  const parts: string[] = [];
+  if (unreviewed.length) parts.push(`${unreviewed.length} finding(s) have no independent review: ${unreviewed.join(", ")}.`);
+  if (gaps.length) parts.push(`${gaps.length} finding(s) have a review with open in-claim gaps: ${gaps.join(", ")}. A full-scope review of the current revision that covers the gaps settles them.`);
+  if (refuted.length) parts.push(`${refuted.length} finding(s) are refuted by a review: ${refuted.join(", ")}. The owner answers the open challenge, or the finding is superseded.`);
+  // The override waives every pending finding, so it is offered only where there is something unreviewed to waive.
+  const waived = gaps.length || refuted.length ? " (it waives every finding listed here, reviewed ones too)" : "";
+  const hint = unreviewed.length
+    ? ` Show the verifier the unreviewed ones; set PI_HORDE_ALLOW_UNVERIFIED=1 to accept them unverified${waived}.`
+    : "";
+  return `SOLVED is pending: ${parts.join(" ")}${hint}`;
 }
 
 /** Compact one-line summaries for a run, so members do not read the whole file. */

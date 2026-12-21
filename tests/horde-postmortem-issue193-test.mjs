@@ -1,5 +1,6 @@
 // #193: a finding that cites an R# no registry defines is recorded, and its receipt names the id.
-// A resource this horde, a sibling horde or the project corpus defines draws no note.
+// A resource this horde or the project corpus defines draws no note; an id only a sibling horde
+// defines is noted, with the reminder to cite a sibling resource by path.
 import assert from "node:assert/strict";
 import * as fs from "node:fs";
 import * as path from "node:path";
@@ -47,6 +48,7 @@ const makeHorde = async (hordeDir, runId) => {
   const dangling = await finding("Header is echoed unescaped\nmeasured with the rig (R97)");
   assert.ok(dangling.id, "the finding is still recorded");
   assert.equal(NOTE.exec(dangling.text)?.[1], "R97", dangling.text);
+  assert.doesNotMatch(dangling.text, /sibling horde/, "a plain run's note says nothing about siblings");
 
   const fine = await finding(`Cookie lacks the secure flag\nmeasured with the rig (R${owned.id})`);
   assert.doesNotMatch(fine.text, NOTE, "a registered resource draws no note");
@@ -61,7 +63,7 @@ const makeHorde = async (hordeDir, runId) => {
   assert.equal(NOTE.exec(amended.text)?.[1], "R96", "an amend that introduces an undefined id is noted too");
 }
 
-// ---- B. swarm horde: sibling and project-corpus resources are known ------------------------------
+// ---- B. swarm horde: project-corpus resources are known, sibling-only ids are not ----------------
 {
   const project = files.initHordeDir(fs.mkdtempSync(path.resolve(".tmp/horde-issue193-swarm-")));
   const h1 = files.initHordeDirAt(path.join(project, "swarms", "s1", "h1"));
@@ -74,17 +76,20 @@ const makeHorde = async (hordeDir, runId) => {
     return last.id;
   };
   const corpusId = await seed(project, 3, "corpus set");
-  const siblingId = await seed(h2, 2, "sibling rig");
+  const siblingId = await seed(h2, 5, "sibling rig");
   const ownId = await seed(h1, 1, "own rig");
-  assert.deepEqual([ownId, siblingId, corpusId], [1, 2, 3]);
+  assert.deepEqual([ownId, corpusId, siblingId], [1, 3, 5]);
   const { finding } = await makeHorde(h1, "s1-h1");
   const siblings = [{ label: "h2", hordeDir: h2 }];
 
-  const carried = await finding(`Carried dataset reproduces it\nfrom the corpus set (R${corpusId}) and the sibling rig (R${siblingId})`, siblings);
-  assert.doesNotMatch(carried.text, NOTE, "a project-corpus resource and a sibling resource are not flagged");
+  const carried = await finding(`Carried dataset reproduces it\nfrom the corpus set (R${corpusId})`, siblings);
+  assert.doesNotMatch(carried.text, NOTE, "a project-corpus resource is not flagged");
+  const borrowed = await finding(`Sibling rig reproduces it\nfrom the sibling rig (R${siblingId})`, siblings);
+  assert.equal(NOTE.exec(borrowed.text)?.[1], `R${siblingId}`, "an id only a sibling horde defines is noted");
+  assert.match(borrowed.text, /A sibling horde's resource is cited by its path, not its R#\./);
   const missing = await finding(`Second path reproduces it\nfrom R${corpusId} and R50`, siblings);
   assert.equal(NOTE.exec(missing.text)?.[1], "R50", "an id absent from every registry is still flagged in a swarm horde");
-  assert.deepEqual(citations.undefinedResourceCitations(h1, [], `R${siblingId} R${corpusId} R50`), [50], "without the sibling list the corpus still covers its own ids");
+  assert.deepEqual(citations.undefinedResourceCitations(h1, `R${ownId} R${corpusId} R${siblingId} R50`), [siblingId, 50]);
 }
 
 fs.rmSync(cwd, { recursive: true, force: true });

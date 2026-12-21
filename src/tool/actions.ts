@@ -231,14 +231,15 @@ async function findingAction(ctx: ActionContext): Promise<ActionResult> {
 }
 
 /**
- * A finding that cites an R# no visible registry defines is still recorded, since the citation may
- * be a forward reference, but the receipt names the id while the member can still fix it (#193).
+ * A finding that cites an R# this horde cannot resolve is still recorded, since the citation may be
+ * a forward reference, but the receipt names the id while the member can still fix it (#193).
  */
 function undefinedResourceNote(ctx: ActionContext, text: string): string {
-  const missing = undefinedResourceCitations(ctx.hordeDir, ctx.siblings.map((sibling) => sibling.hordeDir), text);
+  const missing = undefinedResourceCitations(ctx.hordeDir, text);
   if (!missing.length) return "";
   const ids = missing.map((id) => `R${id}`).join(", ");
-  return `\nNote: ${ids} ${missing.length === 1 ? "is" : "are"} not a registered resource. Check the id with 'horde resources', or claim the resource with 'horde resource' and amend this finding to cite it.`;
+  const sibling = ctx.siblings.length ? " A sibling horde's resource is cited by its path, not its R#." : "";
+  return `\nNote: ${ids} ${missing.length === 1 ? "is" : "are"} not a registered resource. Check the id with 'horde resources', or claim the resource with 'horde resource' and amend this finding to cite it.${sibling}`;
 }
 
 const HARNESS_PATH = /\bartifacts\/[\w./-]+\.(?:py|js|mjs|cjs|ts|sh|go|rs|rb|pl)\b/g;

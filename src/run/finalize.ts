@@ -37,8 +37,10 @@ import { framedReportSections, reconcilePostmortem, reportText, runReportMarkdow
 import { buildRunGraph } from "../run-graph.js";
 import { runGraphMarkdown } from "../run-graph-mermaid.js";
 import type { CleanupStatus, ReportResource, RunReportInput } from "../prompt.js";
+import { stopLabelFor } from "./controls.js";
 import { buildDiagnosis } from "./diagnosis.js";
 import { recordLifecycle, recordPhase } from "./lifecycle.js";
+import { reapRunProcesses } from "./reap.js";
 import { noteRunFinalized, noteRunReported } from "./swarm-finalize.js";
 import { runDeliverable, runPostmortem } from "./synthesis.js";
 import type { HordeRun, HordeState, Swarm } from "./types.js";
@@ -46,6 +48,8 @@ import { REPORT_TYPE, refreshRun, reportDetails, safeNotify } from "./ui.js";
 
 /** Most deliverable warnings shown inline; REPORT.md keeps the full list. */
 const INLINE_WARNING_CAP = 12;
+/** Stops on a limit set before the run started, which are reviewed like a completion. */
+const LIMIT_STOPS = new Set([stopLabelFor("budget"), stopLabelFor("deadline")]);
 
 /** The ledger state a finished run is reported from. */
 interface RunLedgers {
@@ -353,19 +357,27 @@ async function runCleanup(run: HordeRun, item: PendingCleanup): Promise<CleanupR
  * report states whether cleanup succeeded and no containers outlive the run.
  */
 async function runCleanups(run: HordeRun): Promise<CleanupResult[]> {
-  const pending =
-    process.env.PI_HORDE_CLEANUP === "off" ? [] : pendingCleanups(run.hordeDir, run.id);
-  if (pending.length === 0) return [];
-  run.finalizing = ["cleanup"];
-  refreshRun(run);
+  if (process.env.PI_HORDE_CLEANUP === "off") return [];
+  const pending = pendingCleanups(run.hordeDir, run.id);
   const cleanups: CleanupResult[] = [];
-  for (const item of pending) cleanups.push(await runCleanup(run, item));
+  if (pending.length > 0) {
+    run.finalizing = ["cleanup"];
+    refreshRun(run);
+    for (const item of pending) cleanups.push(await runCleanup(run, item));
+  }
+  const reaped = await reapRunProcesses(run.id, run.hordeDir);
+  cleanups.push(...reaped);
+  if (cleanups.length === 0) return [];
   const failed = cleanups.filter((item) => item.status === "failed");
+  const done = [
+    ...(pending.length > 0 ? [`cleaned up ${pending.length} resource(s)`] : []),
+    ...(reaped.length > 0 ? [`stopped ${reaped.length} process(es) members left running`] : []),
+  ];
   safeNotify(
     run,
     failed.length > 0
-      ? `horde ${run.id}: ${failed.length} cleanup command(s) failed`
-      : `horde ${run.id}: cleaned up ${cleanups.length} resource(s)`,
+      ? `horde ${run.id}: ${failed.length} cleanup step(s) failed`
+      : `horde ${run.id}: ${done.join("; ")}`,
     failed.length > 0 ? "warning" : "info",
   );
   return cleanups;
@@ -566,11 +578,14 @@ async function synthesize(
   reportInput: RunReport,
   now: number,
 ): Promise<void> {
-  // A solved run is an early success, not an abort, so it still gets the
-  // automatic post-mortem; only a genuine user stop suppresses it.
+  // A solved run is an early success, and a budget or deadline stop is a limit the operator set
+  // up front, so both still get the automatic post-mortem; only a stop issued by hand suppresses
+  // it. A member keeps the label of the first stop that reached it, so a stop-hard during the
+  // budget wind-down does not count as the reason the run ended.
+  const limitStop = run.members.some((m) => m.stoppedBy !== undefined && LIMIT_STOPS.has(m.stoppedBy));
   const autoPostmortem =
     process.env.PI_HORDE_POSTMORTEM !== "off" &&
-    (run.userStop !== true || run.solved !== undefined);
+    (run.userStop !== true || run.solved !== undefined || limitStop);
   const wantPostmortem = run.postmortemFlag === true || autoPostmortem;
   const hardStop = run.cleanStopNames.length === 0 && run.userStop === true;
   const wantDeliverable = process.env.PI_HORDE_DELIVERABLE !== "off" && !hardStop;
