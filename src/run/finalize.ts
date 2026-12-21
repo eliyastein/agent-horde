@@ -40,6 +40,7 @@ import type { CleanupStatus, ReportResource, RunReportInput } from "../prompt.js
 import { stopLabelFor } from "./controls.js";
 import { buildDiagnosis } from "./diagnosis.js";
 import { recordLifecycle, recordPhase } from "./lifecycle.js";
+import { reapRunProcesses } from "./reap.js";
 import { noteRunFinalized, noteRunReported } from "./swarm-finalize.js";
 import { runDeliverable, runPostmortem } from "./synthesis.js";
 import type { HordeRun, HordeState, Swarm } from "./types.js";
@@ -356,19 +357,27 @@ async function runCleanup(run: HordeRun, item: PendingCleanup): Promise<CleanupR
  * report states whether cleanup succeeded and no containers outlive the run.
  */
 async function runCleanups(run: HordeRun): Promise<CleanupResult[]> {
-  const pending =
-    process.env.PI_HORDE_CLEANUP === "off" ? [] : pendingCleanups(run.hordeDir, run.id);
-  if (pending.length === 0) return [];
-  run.finalizing = ["cleanup"];
-  refreshRun(run);
+  if (process.env.PI_HORDE_CLEANUP === "off") return [];
+  const pending = pendingCleanups(run.hordeDir, run.id);
   const cleanups: CleanupResult[] = [];
-  for (const item of pending) cleanups.push(await runCleanup(run, item));
+  if (pending.length > 0) {
+    run.finalizing = ["cleanup"];
+    refreshRun(run);
+    for (const item of pending) cleanups.push(await runCleanup(run, item));
+  }
+  const reaped = await reapRunProcesses(run.id, run.hordeDir);
+  cleanups.push(...reaped);
+  if (cleanups.length === 0) return [];
   const failed = cleanups.filter((item) => item.status === "failed");
+  const done = [
+    ...(pending.length > 0 ? [`cleaned up ${pending.length} resource(s)`] : []),
+    ...(reaped.length > 0 ? [`stopped ${reaped.length} process(es) members left running`] : []),
+  ];
   safeNotify(
     run,
     failed.length > 0
-      ? `horde ${run.id}: ${failed.length} cleanup command(s) failed`
-      : `horde ${run.id}: cleaned up ${cleanups.length} resource(s)`,
+      ? `horde ${run.id}: ${failed.length} cleanup step(s) failed`
+      : `horde ${run.id}: ${done.join("; ")}`,
     failed.length > 0 ? "warning" : "info",
   );
   return cleanups;

@@ -20,6 +20,12 @@ post-mortem (#209).
 
 ### Fixed
 
+- A process a member started in the background (`nohup ... &`) no longer outlives the run.
+  It escaped both pi's cleanup of the member's bash command and the member's exit; one SSRF
+  listener in a swarm audit was still running long after the swarm finished. At finalize the run
+  now stops every process still carrying its `PI_HORDE_RUN` and `PI_HORDE_DIR`, after the
+  registered cleanup commands, and REPORT.md lists each one with the cleanup results. Linux and
+  macOS; `PI_HORDE_CLEANUP=off` turns it off with the rest of cleanup.
 - A run stopped by `--budget` or `PI_HORDE_MAX_MINUTES` gets the automatic post-mortem, like a
   run that finishes or is solved. These stops counted as user stops, so the post-mortem ran only
   when a member had proposed SOLVED; in a swarm, where one budget hit stops every horde, most
