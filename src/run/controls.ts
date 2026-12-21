@@ -236,7 +236,8 @@ function stopNoticeFor(label: CleanStopLabel): string {
   return "stop-clean requested";
 }
 
-function stopLabelFor(label: CleanStopLabel): string {
+/** The run's stop label for a clean stop, also recorded as each stopped member's `stoppedBy`. */
+export function stopLabelFor(label: CleanStopLabel): string {
   if (label === "deadline") return "stopped at deadline";
   if (label === "budget") return "stopped at budget";
   if (label === "solved") return "stopped during solved wind-down";

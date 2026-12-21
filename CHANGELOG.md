@@ -20,6 +20,11 @@ post-mortem (#209).
 
 ### Fixed
 
+- A run stopped by `--budget` or `PI_HORDE_MAX_MINUTES` gets the automatic post-mortem, like a
+  run that finishes or is solved. These stops counted as user stops, so the post-mortem ran only
+  when a member had proposed SOLVED; in a swarm, where one budget hit stops every horde, most
+  hordes ended without one. A stop-hard during the budget or deadline wind-down does not cancel
+  it. A hand-issued `stop-clean` still skips it unless given `postmortem`.
 - A swarm horde dealt fewer plan layers than it has members works them as one shared workstream.
   Members are told the horde's workstream once, numbered by horde, instead of one member also
   being told it owns "workstream 1" and every other member being made a verifier; PLAN.md marks the

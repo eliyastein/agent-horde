@@ -1,5 +1,5 @@
-// Post-mortem generation: automatic on organic completion, and on
-// `stop-clean postmortem` even though that is a user stop.
+// Post-mortem generation: automatic on organic completion, on a solved, budget or deadline stop,
+// and on `stop-clean postmortem` even though that is a user stop.
 // This file doubles as the fake `pi --mode json` member child.
 import assert from "node:assert/strict";
 import * as fs from "node:fs";
@@ -28,7 +28,7 @@ if (process.argv.includes("-p") && !process.argv.includes("--mode")) {
       message: {
         role: "assistant",
         content: [{ type: "text", text: "member finished" }],
-        usage: { input: 10, output: 2, cacheRead: 0, cacheWrite: 0, cost: { total: 0 } },
+        usage: { input: 10, output: 2, cacheRead: 0, cacheWrite: 0, cost: { total: Number(process.env.FAKE_COST ?? 0) } },
         stopReason: "stop",
       },
     }) + "\n",
@@ -147,6 +147,33 @@ if (process.argv.includes("-p") && !process.argv.includes("--mode")) {
   assert.ok(
     fs.existsSync(path.join(hordeDir, "runs", run4, "POSTMORTEM.md")),
     "a solved run should still write POSTMORTEM.md",
+  );
+
+  // Run 5: a budget stop is a limit set up front, so the post-mortem runs, even when the operator
+  // stop-hards the wind-down.
+  process.env.FAKE_COST = "1";
+  await command.handler("1 --budget 0.5 budget run", ctx);
+  await wait(800);
+  await command.handler("stop-hard", ctx);
+  await wait(1500);
+  delete process.env.FAKE_COST;
+  const run5 = runDirs()[runDirs().length - 1];
+  assert.ok(
+    fs.existsSync(path.join(hordeDir, "runs", run5, "POSTMORTEM.md")),
+    "a budget stop should write POSTMORTEM.md",
+  );
+
+  // Run 6: so does a PI_HORDE_MAX_MINUTES deadline stop.
+  process.env.PI_HORDE_MAX_MINUTES = "0.005";
+  await command.handler("1 deadline run", ctx);
+  await wait(900);
+  await command.handler("stop-hard", ctx);
+  await wait(1500);
+  delete process.env.PI_HORDE_MAX_MINUTES;
+  const run6 = runDirs()[runDirs().length - 1];
+  assert.ok(
+    fs.existsSync(path.join(hordeDir, "runs", run6, "POSTMORTEM.md")),
+    "a deadline stop should write POSTMORTEM.md",
   );
 
   console.log("PASS: horde-postmortem-test");
