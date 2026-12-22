@@ -338,16 +338,38 @@ export function resetMemberState(member: MemberState): void {
   member.startedAt = Date.now();
 }
 
-export function getPiInvocation(args: string[]): { command: string; args: string[] } {
+/**
+ * The extension flags this pi process was started with: `-ne`/`--no-extensions` and each
+ * `-e`/`--extension` path, made absolute against `cwd`. A child pi given the same flags loads the
+ * same agent-horde as the parent; without them, a parent started with `-ne -e <checkout>` spawns
+ * members that discover the installed copy instead, and the horde tool runs other code than the
+ * parent. Flags after `--` belong to the prompt and are not read.
+ */
+export function parentExtensionArgs(argv: string[] = process.argv.slice(2), cwd: string = process.cwd()): string[] {
+  const out: string[] = [];
+  const extension = (value: string): string =>
+    value.startsWith("builtin:") || path.isAbsolute(value) ? value : path.resolve(cwd, value);
+  for (let i = 0; i < argv.length; i++) {
+    const arg = argv[i] ?? "";
+    if (arg === "--") break;
+    if (arg === "-ne" || arg === "--no-extensions") out.push("--no-extensions");
+    else if ((arg === "-e" || arg === "--extension") && argv[i + 1] !== undefined) out.push("--extension", extension(argv[++i] ?? ""));
+    else if (arg.startsWith("--extension=")) out.push("--extension", extension(arg.slice("--extension=".length)));
+  }
+  return out;
+}
+
+export function getPiInvocation(args: string[], extensionArgs: string[] = parentExtensionArgs()): { command: string; args: string[] } {
+  const childArgs = [...extensionArgs, ...args];
   const currentScript = process.argv[1];
   const isBunVirtualScript = currentScript?.startsWith("/$bunfs/root/");
   if (currentScript && !isBunVirtualScript && fs.existsSync(currentScript)) {
-    return { command: process.execPath, args: [currentScript, ...args] };
+    return { command: process.execPath, args: [currentScript, ...childArgs] };
   }
   const execName = path.basename(process.execPath).toLowerCase();
   const isGenericRuntime = /^(node|bun)(\.exe)?$/.test(execName);
-  if (!isGenericRuntime) return { command: process.execPath, args };
-  return { command: "pi", args };
+  if (!isGenericRuntime) return { command: process.execPath, args: childArgs };
+  return { command: "pi", args: childArgs };
 }
 
 /** Directory holding one member's pi session file(s): `<runDir>/sessions/<member>`. */

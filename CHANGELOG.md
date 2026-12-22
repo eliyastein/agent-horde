@@ -20,6 +20,13 @@ post-mortem (#209).
 
 ### Fixed
 
+- Members and the post-mortem and deliverable helpers are started with the parent pi's own
+  extension flags (`-ne`/`--no-extensions` and each `-e`/`--extension` path, made absolute). They
+  were started with none, so a parent launched as `pi -ne -e <checkout>/src/index.ts` ran that
+  checkout while its members discovered and ran the installed agent-horde. The horde tool, where
+  actions are checked, then ran different code from the parent, and a validation run of a branch
+  tested only the parent's half of it. A parent launched without extension flags passes none, as
+  before.
 - SUMMARY.md's per-member review line and the verifier coverage line count a finding as full
   scope from the member's latest review of its current revision, as acceptance does. They used
   the first, so a follow-up review that closed an earlier review's unchecked scope never counted,
