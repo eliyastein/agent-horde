@@ -20,6 +20,10 @@ post-mortem (#209).
 
 ### Fixed
 
+- SUMMARY.md's per-member review line and the verifier coverage line count a finding as full
+  scope from the member's latest review of its current revision, as acceptance does. They used
+  the first, so a follow-up review that closed an earlier review's unchecked scope never counted,
+  and SUMMARY.md reported fewer full-scope reviews than REPORT.md and ACCEPTANCE.md.
 - A process a member started in the background (`nohup ... &`) no longer outlives the run.
   It escaped both pi's cleanup of the member's bash command and the member's exit; one SSRF
   listener in a swarm audit was still running long after the swarm finished. At finalize the run
