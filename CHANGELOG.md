@@ -21,7 +21,8 @@ post-mortem (#209).
 ### Fixed
 
 - Members and the post-mortem and deliverable helpers are started with the parent pi's own
-  extension flags (`-ne`/`--no-extensions` and each `-e`/`--extension` path, made absolute). They
+  extension flags (`-ne`/`--no-extensions` and each `-e`/`--extension` value: a local path made
+  absolute as pi resolves it, a package source such as `npm:` or `git:` unchanged). They
   were started with none, so a parent launched as `pi -ne -e <checkout>/src/index.ts` ran that
   checkout while its members discovered and ran the installed agent-horde. The horde tool, where
   actions are checked, then ran different code from the parent, and a validation run of a branch

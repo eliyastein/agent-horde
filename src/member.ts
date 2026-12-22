@@ -2,7 +2,9 @@ import { spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import type { ChildProcess } from "node:child_process";
 import * as fs from "node:fs";
+import * as os from "node:os";
 import * as path from "node:path";
+import { fileURLToPath } from "node:url";
 import { oneLine } from "./format.js";
 
 export type MemberStatus = "starting" | "running" | "done" | "failed" | "stopped";
@@ -338,17 +340,33 @@ export function resetMemberState(member: MemberState): void {
   member.startedAt = Date.now();
 }
 
+/** Extension sources pi fetches or ships itself, which name no local path (pi's `isLocalPath`). */
+const PACKAGE_SOURCE = /^(?:npm|git|github|https?|ssh|builtin):/;
+
+/**
+ * An `-e` value as a child pi started from any directory reads it: package sources unchanged, a
+ * local path made absolute the way pi resolves it (`~` expanded, a `file://` URL converted). A
+ * package source turned into a path would be loaded from a project directory named after it.
+ */
+function absoluteExtension(value: string, cwd: string): string {
+  const trimmed = value.trim();
+  if (PACKAGE_SOURCE.test(trimmed)) return value;
+  if (trimmed.startsWith("file://")) return fileURLToPath(trimmed);
+  if (trimmed === "~") return os.homedir();
+  if (trimmed.startsWith("~/")) return path.join(os.homedir(), trimmed.slice(2));
+  return path.resolve(cwd, value);
+}
+
 /**
  * The extension flags this pi process was started with: `-ne`/`--no-extensions` and each
- * `-e`/`--extension` path, made absolute against `cwd`. A child pi given the same flags loads the
+ * `-e`/`--extension` value, local paths made absolute against `cwd`. A child pi given the same flags loads the
  * same agent-horde as the parent; without them, a parent started with `-ne -e <checkout>` spawns
  * members that discover the installed copy instead, and the horde tool runs other code than the
  * parent. Flags after `--` belong to the prompt and are not read.
  */
 export function parentExtensionArgs(argv: string[] = process.argv.slice(2), cwd: string = process.cwd()): string[] {
   const out: string[] = [];
-  const extension = (value: string): string =>
-    value.startsWith("builtin:") || path.isAbsolute(value) ? value : path.resolve(cwd, value);
+  const extension = (value: string): string => absoluteExtension(value, cwd);
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i] ?? "";
     if (arg === "--") break;
