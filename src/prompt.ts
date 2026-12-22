@@ -72,7 +72,7 @@ interface MemberContribution {
   findings: number;
   verified: number;
   reviewed: number;
-  /** Current-revision reviews by this member with nothing left unchecked. */
+  /** Findings whose latest current-revision review by this member leaves nothing unchecked. */
   fullScope: number;
   /** Other members' current findings this member has not reviewed at their current revision. */
   unreviewed: number[];
@@ -90,7 +90,10 @@ function memberContribution(
   verifier = false,
 ): MemberContribution {
   const current = findings.filter((f) => f.supersededBy === undefined);
-  const ownReview = (f: FindingEntry): ReviewRecord | undefined => findingReviewState(f, reviews).reviews.find((r) => r.actor === name);
+  // The latest of the member's current-revision reviews stands, as it does for acceptance: a
+  // follow-up review that closes an earlier one's unchecked scope makes the finding full scope.
+  const ownReview = (f: FindingEntry): ReviewRecord | undefined =>
+    findingReviewState(f, reviews).reviews.findLast((r) => r.actor === name);
   return {
     verifier,
     findings: findings.filter((finding) => finding.author === name).length,

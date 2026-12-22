@@ -311,6 +311,15 @@ const ctxStub = { ui: { notify: () => {} }, hasUI: false };
   assert.match(late, /verifier coverage from review records: 3 of 3 other members' current findings reviewed, 2 at full scope\n/);
   const unreviewed = prompt.summaryMarkdown({ ...run, scopedReviews: [], findings: findings.listFindingsForRun(hordeDir, runId) });
   assert.match(unreviewed, new RegExp(`0 of 3 other members' current findings reviewed, 0 at full scope; unreviewed: F${high.id}, F${low.id}, F${later.id}`));
+  // A follow-up review of the same revision stands over the first, as it does in acceptance: closing
+  // the unchecked scope counts the finding as full scope, and reopening it takes the count back.
+  await review(runId, "member-3", `F${high.id}`, findings.findingRevision(high), { verdict: "supports", unchecked: "", evidenceText: "second printing checked too" });
+  const followUp = prompt.summaryMarkdown({ ...run, scopedReviews: state(runId).reviews, findings: findings.listFindingsForRun(hordeDir, runId) });
+  assert.match(followUp, /reviewed 3 findings by others \(scoped: 3 full, 0 with unchecked scope\)/);
+  assert.match(followUp, /verifier coverage from review records: 3 of 3 other members' current findings reviewed, 3 at full scope\n/);
+  await review(runId, "member-3", `F${low.id}`, findings.findingRevision(low), { verdict: "supports", unchecked: "the cover caption", evidenceText: "cover not checked" });
+  const reopened = prompt.summaryMarkdown({ ...run, scopedReviews: state(runId).reviews, findings: findings.listFindingsForRun(hordeDir, runId) });
+  assert.match(reopened, /reviewed 3 findings by others \(scoped: 2 full, 1 with unchecked scope\)/);
 }
 
 // ---- F. provisional facts -------------------------------------------------------------------------
