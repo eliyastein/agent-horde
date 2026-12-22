@@ -9,6 +9,14 @@ post-mortem (#209).
 
 ### Changed
 
+- `confirm-solved` counts a confirmation for the cited findings and artifacts its member did not
+  write, and validates the proposal once the confirmations of its revision together cover every
+  cited item (#189). A member who wrote any cited item used to be refused outright, so a run where
+  every member wrote something the answer cites could never validate it. A member who wrote none
+  of the cited work still validates outright, the proposer still cannot confirm, and nobody's
+  confirmation counts for their own work. Each cited artifact now needs a current-revision review
+  by someone other than its owner and the proposer, where any member who wrote a cited item used to
+  be excluded. REPORT.md lists partial confirmations on the `confirm-solved` line.
 - Filing or amending a finding that cites a resource id neither this horde's registry nor the
   project corpus defines still records it, and the receipt names the undefined `R#` so the member
   can fix the citation while it is still working. In a swarm horde the note adds that a sibling

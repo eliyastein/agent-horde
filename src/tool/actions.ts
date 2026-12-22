@@ -8,7 +8,7 @@ import * as path from "node:path";
 import { CLUSTER_THRESHOLD } from "../ledger/clusters.js";
 import { collaborationState, openMessages } from "../ledger/collaboration.js";
 import {
-  addFinding, amendFinding, answerArtifactsLackingReview, answerCitations, answerConflictedMembers, answerStaleFor,
+  addFinding, amendFinding, answerArtifactsLackingReview, answerCitationOwners, answerCitations, answerStaleFor,
   findingReviewState, findingRevision, findingsAwaitingReview, findingsHighWater, findingSummaries, listFindingsForRun,
   verifyFinding,
 } from "../ledger/findings.js";
@@ -18,7 +18,7 @@ import type { Idea } from "../ledger/ideas.js";
 import { claimResource, listResources } from "../ledger/resources.js";
 import {
   cleanStopRequestedFor, confirmSolved, contestBlockers, contestSolved, inheritedFindingsMark, markSolved, readSolved,
-  REPEAT_CONTEST_LIMIT, unansweredContests,
+  REPEAT_CONTEST_LIMIT, unansweredContests, type ConfirmationCoverage,
 } from "../ledger/run-signals.js";
 import { oneLine } from "../format.js";
 import type { SiblingHorde } from "../member.js";
@@ -48,7 +48,7 @@ interface ActionResult {
   /** True when a finding or fact matched an existing record instead of creating one. */
   duplicate?: boolean;
   /** For confirm-solved: whether this confirmation validated the proposal or joined an earlier one. */
-  confirmation?: "credited" | "additional";
+  confirmation?: "credited" | "additional" | "partial";
   /** For amend: the revisions the edit moved between, and whether the claim line changed; reattest reads them. */
   previousRevision?: string;
   revision?: string;
@@ -585,30 +585,30 @@ async function solvedAction(ctx: ActionContext): Promise<ActionResult> {
 }
 
 /**
- * confirm-solved is only independent validation if the confirmer has no stake in the answer's
- * content and an unconflicted member has reviewed each artifact it rests on at that artifact's
- * current revision. A confirmer who owns a cited artifact or authored a cited finding is refused, as
- * is a confirmation of an answer whose named artifact only its own owner or the answer's authors have
- * seen. Both are gating refusals: the proposer gets an unconflicted confirmer, or the artifact gets
- * an independent review, and the answer is validated afresh (#144).
+ * confirm-solved is independent validation only for the cited work the confirmer did not write, and
+ * only once each artifact the answer rests on has a current-revision review by someone other than its
+ * owner and the proposer (#144). A confirmer who wrote some cited items vouches for the rest; the
+ * proposal is validated when the confirmations of its revision together cover every cited item, so a
+ * run where every member wrote something the answer cites can still validate it (#189).
  */
-function confirmSolvedIndependence(ctx: ActionContext, runId: string, proposal: { member: string; text: string }): void {
-  const conflicted = answerConflictedMembers(ctx.hordeDir, runId, proposal.text);
-  const mine = conflicted.get(ctx.member);
-  if (mine && ctx.member !== proposal.member) {
-    throw new Error(
-      `horde: you cannot validate this answer independently; it rests on your own ${mine.join(", ")}. ` +
-        "An unconflicted member - one who neither owns a cited artifact nor authored a cited finding - must confirm it.",
-    );
-  }
-  const exclude = new Set<string>([proposal.member, ...conflicted.keys()]);
-  const unreviewed = answerArtifactsLackingReview(ctx.hordeDir, runId, proposal.text, exclude);
+function confirmationCoverage(ctx: ActionContext, runId: string, proposal: { member: string; text: string }): ConfirmationCoverage {
+  const unreviewed = answerArtifactsLackingReview(ctx.hordeDir, runId, proposal.text, proposal.member);
   if (unreviewed.length) {
     throw new Error(
-      `horde: the answer names ${unreviewed.join(", ")}, which no unconflicted member has reviewed at the current revision; ` +
+      `horde: the answer names ${unreviewed.join(", ")}, which nobody other than its owner and the proposer has reviewed at the current revision; ` +
         "an independent current-revision review of each cited artifact is required before the answer is validated.",
     );
   }
+  const owners = answerCitationOwners(ctx.hordeDir, runId, proposal.text);
+  const required = [...owners.keys()];
+  const covers = required.filter((target) => owners.get(target) !== ctx.member);
+  if (ctx.member !== proposal.member && required.length > 0 && covers.length === 0) {
+    throw new Error(
+      `horde: you wrote every item this answer cites (${required.join(", ")}), so your confirmation covers none of it; ` +
+        "a member who did not write them must confirm it.",
+    );
+  }
+  return { required, covers };
 }
 
 async function confirmSolvedAction(ctx: ActionContext): Promise<ActionResult> {
@@ -627,17 +627,26 @@ async function confirmSolvedAction(ctx: ActionContext): Promise<ActionResult> {
   }
   const unsettled = proposal ? unsettledAnswerFacts(ctx, proposal.text) : undefined;
   if (unsettled) throw new Error(`horde: the pending answer ${unsettled}; close the idea or resolve the claim before validating it`);
-  if (proposal) confirmSolvedIndependence(ctx, runId, proposal);
-  const answer = await confirmSolved(ctx.hordeDir, runId, ctx.member, ctx.params.text, ctx.params.revision);
+  const coverage = proposal ? confirmationCoverage(ctx, runId, proposal) : undefined;
+  const answer = await confirmSolved(ctx.hordeDir, runId, ctx.member, ctx.params.text, { revision: ctx.params.revision, coverage });
   if (!answer.ok) throw new Error(`horde: ${answer.reason}`);
+  if (answer.reason === "partial") {
+    return {
+      text:
+        `Recorded your confirmation for the cited work you did not write (${coverage?.covers.join(", ")}). ` +
+        `You wrote the rest, so the answer is validated once a member who did not write ${answer.remaining?.join(", ")} confirms it. Finish your claimed work.`,
+      confirmation: "partial",
+    };
+  }
   if (answer.reason !== "validated") {
     return {
       text: `Recorded your confirmation; the proposal was already validated by ${answer.by}. Finish your claimed work.`,
       confirmation: "additional",
     };
   }
+  const joined = answer.with?.length ? ` together with ${answer.with.join(", ")}, whose confirmations cover the cited work you wrote` : "";
   return {
-    text: "Validated the SOLVED proposal. Finish your claimed work; the parent will wind down once any coverage requirement is satisfied.",
+    text: `Validated the SOLVED proposal${joined}. Finish your claimed work; the parent will wind down once any coverage requirement is satisfied.`,
     confirmation: "credited",
   };
 }

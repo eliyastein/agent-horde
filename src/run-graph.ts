@@ -286,8 +286,8 @@ function solvedHandler(label: string, tone: EdgeTone): Handler {
       draft.lastSolved = marker;
       return;
     }
-    const additional = result.confirmation === "additional";
-    if (draft.lastSolved) draft.edges.push({ from: marker, to: draft.lastSolved, label: additional ? `${label} (additional)` : label, tone });
+    const qualifier = result.confirmation === "additional" || result.confirmation === "partial" ? ` (${result.confirmation})` : "";
+    if (draft.lastSolved) draft.edges.push({ from: marker, to: draft.lastSolved, label: `${label}${qualifier}`, tone });
   };
 }
 

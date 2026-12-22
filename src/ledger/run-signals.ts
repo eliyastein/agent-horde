@@ -130,6 +130,42 @@ function solvedConfirmPath(runDir: string): string {
   return path.join(runDir, ".solved-confirm");
 }
 
+/** Confirmations that each covered only the cited work their member did not write, one JSON per line. */
+function solvedPartialPath(runDir: string): string {
+  return path.join(runDir, ".solved-partial");
+}
+
+interface PartialConfirmation {
+  member: string;
+  text: string;
+  at: string;
+  revision?: string | undefined;
+  covers: string[];
+}
+
+function readPartialConfirmations(runDir: string): PartialConfirmation[] {
+  let raw: string;
+  try {
+    raw = fs.readFileSync(solvedPartialPath(runDir), "utf-8");
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return [];
+    throw error;
+  }
+  const out: PartialConfirmation[] = [];
+  for (const line of raw.split("\n")) {
+    if (!line.trim()) continue;
+    try {
+      const parsed = JSON.parse(line) as Partial<PartialConfirmation>;
+      if (typeof parsed.member === "string" && Array.isArray(parsed.covers)) {
+        out.push({ member: parsed.member, text: parsed.text ?? "", at: parsed.at ?? "", revision: parsed.revision, covers: parsed.covers.filter((c) => typeof c === "string") });
+      }
+    } catch {
+      // A torn final line from an interrupted append; the lines before it stand.
+    }
+  }
+  return out;
+}
+
 function solvedContestPath(runDir: string): string {
   return path.join(runDir, ".solved-contest");
 }
@@ -245,7 +281,7 @@ export function inheritedFindingsMark(runDir: string, current: number): number {
 
 /** Remove a proposal and its validation files (after a contest, or at finalize). */
 export function clearSolved(runDir: string): void {
-  for (const file of [solvedPath(runDir), solvedConfirmPath(runDir), solvedContestPath(runDir)]) {
+  for (const file of [solvedPath(runDir), solvedConfirmPath(runDir), solvedContestPath(runDir), solvedPartialPath(runDir)]) {
     try {
       fs.unlinkSync(file);
     } catch (error) {
@@ -320,16 +356,70 @@ interface SolvedAnswer {
   reason: string;
   /** The other member that confirmed or contested it, when applicable. */
   by?: string | undefined;
+  /** For a partial confirmation: the cited items no confirmer has covered yet. */
+  remaining?: string[] | undefined;
+  /** For a validation that completed coverage: the members whose partial confirmations it joined. */
+  with?: string[] | undefined;
 }
 
-/** A different member validates the proposal; the proposer cannot validate itself. */
+/**
+ * Which cited items a confirmation vouches for: every item the answer cites (`required`) except
+ * those the confirmer wrote (`covers` leaves them out). Omitted, the confirmation covers the answer.
+ */
+export interface ConfirmationCoverage {
+  required: string[];
+  covers: string[];
+}
+
+/**
+ * Record a confirmation that covers only part of the answer, or validate the proposal once the
+ * partial confirmations of its revision together cover every cited item. Call under the horde lock.
+ */
+function confirmPartially(
+  hordeDir: string,
+  runId: string,
+  proposal: SolvedSignal,
+  confirmation: PartialConfirmation,
+  required: string[],
+): SolvedAnswer {
+  const runDir = path.join(hordeDir, "runs", runId);
+  const earlier = readPartialConfirmations(runDir).filter((p) => p.revision === proposal.revision && p.member !== confirmation.member);
+  const covered = new Set([...earlier.flatMap((p) => p.covers), ...confirmation.covers]);
+  const remaining = required.filter((target) => !covered.has(target));
+  const board = hordePaths(hordeDir).board;
+  if (remaining.length > 0) {
+    fs.appendFileSync(solvedPartialPath(runDir), `${JSON.stringify(confirmation)}\n`);
+    appendEntry(
+      board,
+      boardEntry(
+        confirmation.member,
+        `confirmed SOLVED for the cited work it did not write (${confirmation.covers.join(", ")}); ` +
+          `${remaining.join(", ")} still need a confirmation from a member who did not write them: ${confirmation.text}`,
+      ),
+    );
+    return { ok: true, reason: "partial", remaining };
+  }
+  const joined = [...new Set(earlier.filter((p) => p.covers.some((c) => !confirmation.covers.includes(c))).map((p) => p.member))];
+  const signal: SolvedSignal = { member: confirmation.member, text: confirmation.text, at: confirmation.at, revision: proposal.revision };
+  writeFileAtomic(solvedConfirmPath(runDir), `${JSON.stringify(signal)}\n`);
+  writeAnswer(runDir, runId, proposal, `validated by ${confirmation.member} with ${joined.join(", ")}, each confirming the cited work they did not write`);
+  appendEntry(board, boardEntry(confirmation.member, `validated SOLVED with ${joined.join(", ")}: ${confirmation.text}`));
+  return { ok: true, reason: "validated", by: confirmation.member, with: joined };
+}
+
+/**
+ * A different member validates the proposal; the proposer cannot validate itself. With `coverage`
+ * naming cited items the confirmer wrote, the confirmation counts only for the rest, and the
+ * proposal is validated once the revision's confirmations together cover every cited item.
+ */
 export async function confirmSolved(
   hordeDir: string,
   runId: string,
   member: string,
   note: string | undefined,
-  revision?: string,
+  options: { revision?: string | undefined; coverage?: ConfirmationCoverage | undefined } = {},
 ): Promise<SolvedAnswer> {
+  const { revision, coverage } = options;
   const runDir = path.join(hordeDir, "runs", runId);
   return withHordeLock(hordeDir, member, () => {
     const state = readSolvedState(runDir);
@@ -341,6 +431,12 @@ export async function confirmSolved(
       // The first confirmation credits the wind-down; later ones are still verification records.
       appendEntry(hordePaths(hordeDir).board, boardEntry(member, `also validated SOLVED: ${requireText(note, "confirm-solved")}`));
       return { ok: true, reason: "already validated", by: state.confirm.member };
+    }
+    if (coverage && coverage.covers.length < coverage.required.length) {
+      const confirmation = {
+        member, text: requireText(note, "confirm-solved"), at: new Date().toISOString(), revision: state.proposal.revision, covers: coverage.covers,
+      };
+      return confirmPartially(hordeDir, runId, state.proposal, confirmation, coverage.required);
     }
     const signal: SolvedSignal = {
       member,

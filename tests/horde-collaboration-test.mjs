@@ -165,7 +165,7 @@ await signals.markSolved(hordeDir, runId, "member-1", "claim requiring correctio
 const answerInfo = await inspect("member-2", "answer");
 assert.equal(answerInfo.owner, "member-1");
 assert.equal(answerInfo.revision, signals.readSolvedState(runDir).proposal.revision);
-assert.equal((await signals.confirmSolved(hordeDir, runId, "member-2", "stale check", "older-revision")).ok, false);
+assert.equal((await signals.confirmSolved(hordeDir, runId, "member-2", "stale check", { revision: "older-revision" })).ok, false);
 assert.equal((await signals.contestSolved(hordeDir, runId, "member-2", "stale contest", "older-revision")).ok, false);
 await signals.confirmSolved(hordeDir, runId, "member-2", "initial check");
 signals.writeCleanStop(runDir, { runId, members: [], at: new Date().toISOString() });

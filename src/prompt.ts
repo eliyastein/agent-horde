@@ -301,7 +301,9 @@ Protocol:
 11. When you have the complete answer the task asked for, call 'horde solved' with that answer.
     Continue distinct claimed work while another member validates it. For a broad task,
     one finding is never the complete answer: every current-run priority idea must first be done or
-    ruled out. Call 'horde confirm-solved' only after independent verification, or
+    ruled out. Call 'horde confirm-solved' only after independent verification (if you wrote some
+    of the cited findings or artifacts, it counts for the rest, and the answer is validated once
+    members who did not write them cover every cited item), or
     'horde contest-solved' with what is missing, naming the open ideas (#12, #14) that block it: the
     proposal reopens for validation once every open idea it named is done or ruled out. A contest
     that names no open idea is answered only by a changed answer, so send the proposer a blocking
@@ -788,7 +790,7 @@ export interface RunReportInput extends RunSummaryInput {
   /** Shared resources claimed during the run, with the non-owners whose records cite each one. */
   resources?: ReportResource[] | undefined;
   /** Members credited with validating the proposal, and those who confirmed it after that. */
-  solvedConfirmations?: { credited: string[]; additional: string[]; stale: string[] } | undefined;
+  solvedConfirmations?: { credited: string[]; additional: string[]; partial: string[]; stale: string[] } | undefined;
   /** Idea creations this run made, and the ones dedup folded into an existing idea. */
   ideaCreations?: { created: number; absorbed: Array<{ id: number; count: number }> } | undefined;
   /** Set when a member reported the goal answered. */
@@ -860,9 +862,10 @@ function artifactDiagnosis(input: RunReportInput): string[] {
       `- solved: ${input.solved.member} proposed the goal answered (${how}): ${oneLine(input.solved.text, 200)}`,
     );
     if (input.solvedConfirmations) {
-      const { credited, additional, stale } = input.solvedConfirmations;
+      const { credited, additional, partial, stale } = input.solvedConfirmations;
+      const parts = partial.length ? `; partial confirmations, each covering the cited work its member did not write: ${partial.join(", ")}` : "";
       const also = additional.length ? `; also confirmed by ${additional.join(", ")}` : "";
-      lines.push(`- confirm-solved: ${credited.length ? `credited ${credited.join(", ")}` : "none credited"}${also}`);
+      lines.push(`- confirm-solved: ${credited.length ? `credited ${credited.join(", ")}` : "none credited"}${parts}${also}`);
       if (stale.length) {
         lines.push(
           `- confirm-solved (stale): ${stale.join(", ")} confirmed a superseded answer revision; not carried to the current answer`,

@@ -676,37 +676,32 @@ export function answerCitations(findings: FindingEntry[], text: string, artifact
 }
 
 /**
- * Members who cannot independently validate an answer because it rests on their own work: the owner
- * of any artifact the answer names and the author of any live finding it cites. Each maps to the
- * citations that conflict them, so a refusal can say why. The proposer is gated separately (#144).
+ * Every live finding and published artifact an answer cites, each with the member who wrote it:
+ * the finding's author or the artifact's owner. A confirmation counts for a cited item only when the
+ * confirmer did not write it (#144, #189).
  */
-export function answerConflictedMembers(hordeDir: string, runId: string, text: string): Map<string, string[]> {
-  const conflicted = new Map<string, string[]>();
-  const add = (member: string, ref: string): void => {
-    const refs = conflicted.get(member) ?? [];
-    if (!refs.includes(ref)) refs.push(ref);
-    conflicted.set(member, refs);
-  };
+export function answerCitationOwners(hordeDir: string, runId: string, text: string): Map<string, string> {
+  const owners = new Map<string, string>();
   for (const finding of listFindingsForRun(hordeDir, runId)) {
-    if (finding.supersededBy === undefined && new RegExp(`\\bF${finding.id}\\b`).test(text)) add(finding.author, `F${finding.id}`);
+    if (finding.supersededBy === undefined && new RegExp(`\\bF${finding.id}\\b`).test(text)) owners.set(`F${finding.id}`, finding.author);
   }
   for (const artifact of collaborationState(hordeDir, runId).artifacts) {
-    if (new RegExp(`\\b${artifact.id}\\b`).test(text)) add(artifact.owner, artifact.id);
+    if (new RegExp(`\\b${artifact.id}\\b`).test(text)) owners.set(artifact.id, artifact.owner);
   }
-  return conflicted;
+  return owners;
 }
 
 /**
- * Artifacts an answer names that no member outside `exclude` has reviewed at the current revision.
- * confirm-solved requires an independent current-revision review of each cited artifact, so an answer
- * cannot be validated while an artifact it rests on has only been seen by its owner or the answer's
- * own authors (#144).
+ * Artifacts an answer names that nobody other than their own owner and the answer's proposer has
+ * reviewed at the current revision. confirm-solved requires an independent current-revision review
+ * of each cited artifact, so an answer cannot be validated while an artifact it rests on has been
+ * seen only by the member who wrote it or the member who wrote the answer (#144).
  */
-export function answerArtifactsLackingReview(hordeDir: string, runId: string, text: string, exclude: Set<string>): string[] {
+export function answerArtifactsLackingReview(hordeDir: string, runId: string, text: string, proposer: string): string[] {
   const state = collaborationState(hordeDir, runId);
   return state.artifacts
     .filter((artifact) => new RegExp(`\\b${artifact.id}\\b`).test(text))
-    .filter((artifact) => !latestArtifactReviews(state, artifact).some((review) => !exclude.has(review.actor)))
+    .filter((artifact) => !latestArtifactReviews(state, artifact).some((review) => review.actor !== artifact.owner && review.actor !== proposer))
     .map((artifact) => artifact.id);
 }
 
