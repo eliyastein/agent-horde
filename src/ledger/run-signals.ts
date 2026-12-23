@@ -92,6 +92,8 @@ export interface SolvedSignal {
    * text never names was filed after the answer was written.
    */
   findingsMark?: number;
+  /** On a confirmation that completed coverage: the members whose partial confirmations it joined. */
+  joined?: string[];
 }
 
 function solvedPath(runDir: string): string {
@@ -185,7 +187,8 @@ function readSignal(file: string): SolvedSignal | undefined {
     if (typeof parsed?.member === "string" && typeof parsed?.text === "string") {
       const cites = parsed.cites && typeof parsed.cites === "object" ? parsed.cites : undefined;
       const mark = typeof parsed.findingsMark === "number" ? { findingsMark: parsed.findingsMark } : {};
-      return { member: parsed.member, text: parsed.text, at: parsed.at ?? "", revision: parsed.revision, ...(cites ? { cites } : {}), ...mark };
+      const joined = Array.isArray(parsed.joined) ? { joined: parsed.joined.filter((m) => typeof m === "string") } : {};
+      return { member: parsed.member, text: parsed.text, at: parsed.at ?? "", revision: parsed.revision, ...(cites ? { cites } : {}), ...mark, ...joined };
     }
   } catch {
     // No signal, or a torn write; treat as none.
@@ -380,6 +383,13 @@ export interface ConfirmationCoverage {
   covers: string[];
 }
 
+/** ANSWER.md's status for a validation, naming the partial confirmations it completed. */
+export function validatedStatus(validator: string, joined: string[] = []): string {
+  return joined.length
+    ? `validated by ${validator} with ${joined.join(", ")}, each confirming the cited work they did not write`
+    : `validated by ${validator}`;
+}
+
 /**
  * Record a confirmation that covers only part of the answer, or validate the proposal once the
  * partial confirmations of its revision together cover every cited item. Call under the horde lock.
@@ -410,9 +420,9 @@ function confirmPartially(
     return { ok: true, reason: "partial", remaining };
   }
   const joined = [...new Set(earlier.filter((p) => p.covers.some((c) => !confirmation.covers.includes(c))).map((p) => p.member))];
-  const signal: SolvedSignal = { member: confirmation.member, text: confirmation.text, at: confirmation.at, revision: proposal.revision };
+  const signal: SolvedSignal = { member: confirmation.member, text: confirmation.text, at: confirmation.at, revision: proposal.revision, joined };
   writeFileAtomic(solvedConfirmPath(runDir), `${JSON.stringify(signal)}\n`);
-  writeAnswer(runDir, runId, proposal, `validated by ${confirmation.member} with ${joined.join(", ")}, each confirming the cited work they did not write`);
+  writeAnswer(runDir, runId, proposal, validatedStatus(confirmation.member, joined));
   appendEntry(board, boardEntry(confirmation.member, `validated SOLVED with ${joined.join(", ")}: ${confirmation.text}`));
   return { ok: true, reason: "validated", by: confirmation.member, with: joined };
 }

@@ -75,6 +75,24 @@ const answerStatus = (runDir) => /^Status: (.*)$/m.exec(fs.readFileSync(path.joi
   assert.equal(signals.readSolvedState(runDir).confirm?.member, "member-2");
   assert.equal(answerStatus(runDir), "validated by member-2 with member-3, each confirming the cited work they did not write");
 
+  // Finalize rewrites ANSWER.md from the settled state; the partial confirmer stays named.
+  const finalize = await jiti.import("../src/run/finalize.ts");
+  const { newMemberState } = await jiti.import("../src/member.ts");
+  process.env.PI_HORDE_POSTMORTEM = "off";
+  process.env.PI_HORDE_DELIVERABLE = "off";
+  process.env.PI_HORDE_CLEANUP = "off";
+  const finalRun = {
+    id: runId, hordeDir, runDir, prompt: "p", count: 3, cwd,
+    members: [1, 2, 3].map((n) => Object.assign(newMemberState(n), { status: "done", endCause: "completed" })),
+    startIdeaId: 0, startClosedIdeaIds: [], startFactId: 0, startedAt: Date.now(), stopped: false, cleanStopNames: [],
+    controller: new AbortController(), controllers: new Map(), procs: new Map(), resets: [],
+  };
+  const swarm = { id: runId, dir: undefined, hordeDir, cwd, prompt: "p", hordes: 1, count: 3, startedAt: finalRun.startedAt, runs: [finalRun] };
+  await finalize.finalizeRun({ disposed: false, active: swarm, pi: { sendMessage: () => {} } }, swarm, finalRun);
+  assert.equal(finalRun.solvedValidatedBy, "member-2");
+  // The cited findings have no reviews, so acceptance is incomplete and the status is annotated.
+  assert.match(answerStatus(runDir), /^peer-confirmed by member-2 with member-3; acceptance incomplete/, "finalize keeps the joined confirmer");
+
   const counted = metrics.solvedConfirmations(events.readEvents(hordeDir, runId), reopened.revision);
   assert.deepEqual(counted.credited, ["member-2"]);
   assert.deepEqual(counted.partial, ["member-3"]);
@@ -139,6 +157,9 @@ const answerStatus = (runDir) => /^Status: (.*)$/m.exec(fs.readFileSync(path.joi
   // member-3 completes the coverage; its request is closed and nothing new is asked.
   const done = await act(runId, "member-3", { action: "confirm-solved", text: "discount reproduced", revision });
   assert.equal(done.confirmation, "credited");
+  assert.deepEqual(signals.readSolvedState(runDir).confirm.joined, ["member-2"], "the confirmation records whose coverage it completed");
+  assert.equal(signals.validatedStatus("member-3", ["member-2"]), "validated by member-3 with member-2, each confirming the cited work they did not write");
+  assert.equal(signals.validatedStatus("member-3", []), "validated by member-3");
   await validation.assignAnswerValidation(launch);
   assert.equal(requests().length, 0, "a validated answer leaves no validation request open");
 
