@@ -166,6 +166,15 @@ function readPartialConfirmations(runDir: string): PartialConfirmation[] {
   return out;
 }
 
+/** The cited items each member's partial confirmation of `revision` covered, by member. */
+export function partialCoverage(runDir: string, revision: string | undefined): Map<string, string[]> {
+  const coverage = new Map<string, string[]>();
+  for (const p of readPartialConfirmations(runDir)) {
+    if (p.revision === revision) coverage.set(p.member, [...new Set([...(coverage.get(p.member) ?? []), ...p.covers])]);
+  }
+  return coverage;
+}
+
 function solvedContestPath(runDir: string): string {
   return path.join(runDir, ".solved-contest");
 }
@@ -394,7 +403,8 @@ function confirmPartially(
       boardEntry(
         confirmation.member,
         `confirmed SOLVED for the cited work it did not write (${confirmation.covers.join(", ")}); ` +
-          `${remaining.join(", ")} still need a confirmation from a member who did not write them: ${confirmation.text}`,
+          `${remaining.join(", ")} ${remaining.length === 1 ? "still needs" : "still need"} a confirmation from a member ` +
+          `who did not write ${remaining.length === 1 ? "it" : "them"}: ${confirmation.text}`,
       ),
     );
     return { ok: true, reason: "partial", remaining };

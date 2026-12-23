@@ -4,6 +4,7 @@ import { runCollaborationAction } from "../tool/collaboration-actions.js";
 import { currentTarget, targetInfo } from "../tool/collaboration-target.js";
 import type { MemberState } from "../member.js";
 import type { RunLaunch } from "./supervise.js";
+import { assignAnswerValidation } from "./answer-validation.js";
 import { safeNotify } from "./ui.js";
 
 const SCHEDULE_INTERVAL_MS = 30_000;
@@ -131,6 +132,8 @@ async function assignDependencyRepins(launch: RunLaunch): Promise<void> {
 export async function scheduleCollaboration(launch: RunLaunch, options: ScheduleOptions): Promise<void> {
   await assignDependencyRepins(launch);
   await assignArtifactReviews(launch, options);
+  // While members run, the pending-answer hint reaches them; after discovery nobody is left to see it.
+  if (!options.liveOnly) await assignAnswerValidation(launch);
 }
 
 /** Assign reviews and repins while members are alive, not only after discovery exits. */

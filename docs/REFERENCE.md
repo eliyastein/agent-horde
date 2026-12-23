@@ -333,7 +333,9 @@ from the same actor as an idempotent retry. The parent appends its own lifecycle
   cited artifact needs a current-revision review by someone other than its owner and the proposer
   first. A member who wrote none of the cited work validates the proposal outright. Otherwise the
   confirmation is recorded as partial, and the proposal is validated once the confirmations of its
-  revision together cover every cited item; REPORT.md lists the partial confirmations. With no
+  revision together cover every cited item; REPORT.md lists the partial confirmations. After
+  discovery, the scheduler sends an unvalidated answer's review request to one member at a time:
+  the one whose confirmation covers the most uncovered items, never the proposer. With no
   other member running, or no validation within `PI_HORDE_SOLVED_CONFIRM_MS`, an uncontested
   proposal commits as `solved-unvalidated`. Findings no other member reproduced hold wind-down
   while other members run, unless `PI_HORDE_ALLOW_UNVERIFIED=1`. The hold's board post names which

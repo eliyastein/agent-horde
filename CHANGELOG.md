@@ -16,7 +16,12 @@ post-mortem (#209).
   of the cited work still validates outright, the proposer still cannot confirm, and nobody's
   confirmation counts for their own work. Each cited artifact now needs a current-revision review
   by someone other than its owner and the proposer, where any member who wrote a cited item used to
-  be excluded. REPORT.md lists partial confirmations on the `confirm-solved` line.
+  be excluded. REPORT.md lists partial confirmations on the `confirm-solved` line. After
+  discovery, the scheduler asks one member at a time to validate a pending answer nobody has
+  validated: the member whose confirmation covers the most uncovered items, never the proposer or a
+  member that already confirmed that revision. Validation used to depend on members still running
+  when the answer was proposed, so an answer proposed after the others finished committed
+  unvalidated.
 - Filing or amending a finding that cites a resource id neither this horde's registry nor the
   project corpus defines still records it, and the receipt names the undefined `R#` so the member
   can fix the citation while it is still working. In a swarm horde the note adds that a sibling
