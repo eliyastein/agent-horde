@@ -24,14 +24,14 @@ const OLD = "eeceaf06", CUR = "44ea4e0d";
 const log = [confirm("member-4", OLD), confirm("member-6", OLD, "additional")];
 
 // Without a current revision, behaviour is unchanged (every confirm counts).
-assert.deepEqual(solvedConfirmations(log), { credited: ["member-4"], additional: ["member-6"], stale: [] });
+assert.deepEqual(solvedConfirmations(log), { credited: ["member-4"], additional: ["member-6"], partial: [], stale: [] });
 
 // With the current revision, confirms on the old revision are stale, none credited.
-assert.deepEqual(solvedConfirmations(log, CUR), { credited: [], additional: [], stale: ["member-4", "member-6"] });
+assert.deepEqual(solvedConfirmations(log, CUR), { credited: [], additional: [], partial: [], stale: ["member-4", "member-6"] });
 
 // A mix: one confirm at the current revision is credited, the old one is stale.
 const mixed = [confirm("member-2", CUR), confirm("member-4", OLD)];
-assert.deepEqual(solvedConfirmations(mixed, CUR), { credited: ["member-2"], additional: [], stale: ["member-4"] });
+assert.deepEqual(solvedConfirmations(mixed, CUR), { credited: ["member-2"], additional: [], partial: [], stale: ["member-4"] });
 
 // The report does not contradict itself: an unvalidated solve shows no credit and names the stale confirms.
 const report = runReportMarkdown({

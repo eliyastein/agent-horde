@@ -102,7 +102,7 @@ assert.equal(freezeAcceptance(hordeDir, runId).status, "incomplete");
 
 // Finalization must retain who confirmed even though the acceptance gate fails.
 const proposal = (await markSolved(hordeDir, runId, "member-3", "No reportable vulnerability established; limits retained.")).signal;
-await confirmSolved(hordeDir, runId, "member-1", "I confirm the scoped conclusion", proposal.revision);
+await confirmSolved(hordeDir, runId, "member-1", "I confirm the scoped conclusion", { revision: proposal.revision });
 const members = [1, 2, 3].map((n) => Object.assign(newMemberState(n), { status: "done", endCause: "completed" }));
 const run = { id: runId, runDir, hordeDir, cwd, count: 3, prompt: "offline acceptance fixture", members, stopped: false,
   startedAt: Date.now(), startIdeaId: 0, startClosedIdeaIds: [], startFactId: 0, cleanStopNames: [], canary: "ok", controller: new AbortController(), controllers: new Map(), procs: new Map(), resets: [] };

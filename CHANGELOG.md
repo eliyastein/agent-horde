@@ -9,6 +9,19 @@ post-mortem (#209).
 
 ### Changed
 
+- `confirm-solved` counts a confirmation for the cited findings and artifacts its member did not
+  write, and validates the proposal once the confirmations of its revision together cover every
+  cited item (#189). A member who wrote any cited item used to be refused outright, so a run where
+  every member wrote something the answer cites could never validate it. A member who wrote none
+  of the cited work still validates outright, the proposer still cannot confirm, and nobody's
+  confirmation counts for their own work. Each cited artifact now needs a current-revision review
+  by someone other than its owner and the proposer, where any member who wrote a cited item used to
+  be excluded. REPORT.md lists partial confirmations on the `confirm-solved` line. After
+  discovery, the scheduler asks one member at a time to validate a pending answer nobody has
+  validated: the member whose confirmation covers the most uncovered items, never the proposer or a
+  member that already confirmed that revision. Validation used to depend on members still running
+  when the answer was proposed, so an answer proposed after the others finished committed
+  unvalidated.
 - Filing or amending a finding that cites a resource id neither this horde's registry nor the
   project corpus defines still records it, and the receipt names the undefined `R#` so the member
   can fix the citation while it is still working. In a swarm horde the note adds that a sibling
@@ -20,6 +33,14 @@ post-mortem (#209).
 
 ### Fixed
 
+- Members and the post-mortem and deliverable helpers are started with the parent pi's own
+  extension flags (`-ne`/`--no-extensions` and each `-e`/`--extension` value: a local path made
+  absolute as pi resolves it, a package source such as `npm:` or `git:` unchanged). They
+  were started with none, so a parent launched as `pi -ne -e <checkout>/src/index.ts` ran that
+  checkout while its members discovered and ran the installed agent-horde. The horde tool, where
+  actions are checked, then ran different code from the parent, and a validation run of a branch
+  tested only the parent's half of it. A parent launched without extension flags passes none, as
+  before.
 - SUMMARY.md's per-member review line and the verifier coverage line count a finding as full
   scope from the member's latest review of its current revision, as acceptance does. They used
   the first, so a follow-up review that closed an earlier review's unchecked scope never counted,

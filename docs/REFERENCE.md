@@ -328,7 +328,14 @@ from the same actor as an idempotent retry. The parent appends its own lifecycle
   assistant refusal, or is a bare placeholder (`none`, `tbd`, `n/a`, ...) is refused before it
   enters validation or review, so a non-answer never consumes a validator's or the verifier's
   budget; a substantive negative result ("found nothing exploitable because ...") is a valid answer. The parent starts wind-down once the proposal is
-  validated and every idea this run created or its members hold is done or ruled out. With no
+  validated and every idea this run created or its members hold is done or ruled out. A
+  confirmation counts only for the cited findings and artifacts its member did not write, and each
+  cited artifact needs a current-revision review by someone other than its owner and the proposer
+  first. A member who wrote none of the cited work validates the proposal outright. Otherwise the
+  confirmation is recorded as partial, and the proposal is validated once the confirmations of its
+  revision together cover every cited item; REPORT.md lists the partial confirmations. After
+  discovery, the scheduler sends an unvalidated answer's review request to one member at a time:
+  the one whose confirmation covers the most uncovered items, never the proposer. With no
   other member running, or no validation within `PI_HORDE_SOLVED_CONFIRM_MS`, an uncontested
   proposal commits as `solved-unvalidated`. Findings no other member reproduced hold wind-down
   while other members run, unless `PI_HORDE_ALLOW_UNVERIFIED=1`. The hold's board post names which

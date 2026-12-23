@@ -1,4 +1,6 @@
 import assert from "node:assert/strict";
+import * as os from "node:os";
+import * as path from "node:path";
 import { createJiti } from "./harness.mjs";
 
 const jiti = createJiti(import.meta.url, { fsCache: false });
@@ -92,6 +94,32 @@ assert.equal(args2[args2.indexOf("--thinking") + 1], "high");
 assert.equal(args2[args2.length - 1], "do things");
 const argsRole = member.buildMemberArgs({ ...base, role: "You own layer 1." });
 assert.ok(argsRole.includes("You are member-3. You own layer 1."));
+// A child pi loads the same extensions as the parent: a parent started with `-ne -e <checkout>`
+// must not spawn members that discover the installed agent-horde instead.
+assert.deepEqual(
+  member.parentExtensionArgs(
+    ["-ne", "-e", "./wt/src/index.ts", "--model", "x/y", "-e", "builtin:mcp", "--extension=/abs/ext.ts", "--extension", "../up.ts", "--", "-e", "prompt.ts"],
+    "/work/dir",
+  ),
+  ["--no-extensions", "--extension", "/work/dir/wt/src/index.ts", "--extension", "builtin:mcp", "--extension", "/abs/ext.ts", "--extension", "/work/up.ts"],
+  "flags are made absolute; builtin and absolute paths pass through; nothing after -- is read",
+);
+// Package sources are pi's to fetch: never a path under the project, where a directory named after one
+// could be planted.
+const sources = ["npm:@scope/ext@1.2.0", "git:github.com/o/r@v1", "github:o/r", "https://example.com/e.ts", "http://h/e.ts", "ssh://git@h/r", "builtin:mcp"];
+assert.deepEqual(
+  member.parentExtensionArgs(sources.flatMap((source) => ["-e", source]), "/work/dir"),
+  sources.flatMap((source) => ["--extension", source]),
+  "package sources pass through unchanged",
+);
+assert.deepEqual(member.parentExtensionArgs(["-e", "~/exts/a.ts", "-e", "file:///opt/b.ts"], "/w"), ["--extension", path.join(os.homedir(), "exts/a.ts"), "--extension", "/opt/b.ts"], "~ and file:// resolve as pi resolves them");
+assert.deepEqual(member.parentExtensionArgs(["--model", "x/y", "--thinking", "high"], "/w"), [], "a parent with no extension flags passes none");
+assert.deepEqual(member.parentExtensionArgs(["--no-extensions"], "/w"), ["--no-extensions"]);
+assert.deepEqual(member.parentExtensionArgs(["-e"], "/w"), [], "a dangling -e is ignored");
+const invocation = member.getPiInvocation(args, ["--no-extensions", "--extension", "/w/src/index.ts"]);
+const childArgs = invocation.args.slice(invocation.args.indexOf("--no-extensions"));
+assert.deepEqual(childArgs.slice(0, 3), ["--no-extensions", "--extension", "/w/src/index.ts"], "extension flags lead the child's arguments");
+assert.deepEqual(childArgs.slice(3), args, "the member's own arguments follow unchanged");
 const env = member.memberEnv(base);
 assert.equal(env.PI_HORDE_MEMBER, "1");
 assert.equal(env.PI_HORDE_DIR, "/p/.horde");

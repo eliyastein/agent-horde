@@ -1,10 +1,9 @@
 // Regression for issue #144: confirm-solved must be independent of the answer's content.
-// A. An answer cannot be validated while an artifact it names has no current-revision review by a
-//    member outside the answer's conflicted set (its proposer, the cited findings' authors, the
-//    named artifacts' owners).
-// B. Once an unconflicted member has reviewed the cited artifact, a member who owns that artifact
-//    cannot supply the confirmation, but an unconflicted member can - and the review-holder and the
-//    confirmer may differ.
+// A. An answer cannot be validated while an artifact it names has no current-revision review by
+//    anyone other than the artifact's owner and the answer's proposer.
+// B. Once the artifact has such a review, its owner's confirmation counts only for the cited work
+//    it did not write (#189), and a member who wrote none of it validates outright - the
+//    review-holder and the confirmer may differ.
 import assert from "node:assert/strict";
 import * as fs from "node:fs";
 import * as path from "node:path";
@@ -45,33 +44,36 @@ const guide = (await command("member-3", { action: "artifact", artifactPath: "ar
 const f1 = await fileFinding("member-1", "Heritage marker points to agilekit.com\ndecoded from the archive");
 await act("member-1", { action: "solved", text: `The campaign reports to agilekit.com, per the guide ${guide.id} and F${f1.id}` });
 
-// ---- A. no unconflicted member has reviewed the cited guide: confirmation is refused ----
-// member-2 is unconflicted but the guide has no independent current-revision review yet.
+// ---- A. nobody but the guide's owner and the proposer has reviewed it: confirmation is refused ----
 await assert.rejects(
   act("member-2", { action: "confirm-solved", text: "looks right" }),
-  new RegExp(`the answer names ${guide.id}, which no unconflicted member has reviewed at the current revision`),
+  new RegExp(`the answer names ${guide.id}, which nobody other than its owner and the proposer has reviewed at the current revision`),
 );
+// The proposer's own review of the guide is not independent either.
+await command("member-1", {
+  action: "review", target: guide.id, revision: guide.hash, verdict: "supports", support: "sourced",
+  checked: "the whole claim", unchecked: "", evidenceText: "read the guide", text: "guide holds",
+});
+await assert.rejects(act("member-2", { action: "confirm-solved", text: "looks right" }), /which nobody other than its owner and the proposer has reviewed/);
 
-// The helper reports the conflicted set directly: member-1 (finding author) and member-3 (guide owner).
-const conflicted = findings.answerConflictedMembers(hordeDir, runId, `the guide ${guide.id} and F${f1.id}`);
-assert.deepEqual([...conflicted.get("member-1")], [`F${f1.id}`], "the finding's author is conflicted on it");
-assert.deepEqual([...conflicted.get("member-3")], [guide.id], "the guide's owner is conflicted on it");
-assert.equal(conflicted.get("member-2"), undefined, "an unrelated member is not conflicted");
+// The helper names who wrote each cited item: member-1 the finding, member-3 the guide.
+const owners = findings.answerCitationOwners(hordeDir, runId, `the guide ${guide.id} and F${f1.id}`);
+assert.deepEqual(Object.fromEntries(owners), { [`F${f1.id}`]: "member-1", [guide.id]: "member-3" });
 
-// member-4 (the unconflicted verifier) reviews the guide at its current revision.
+// member-4 (the verifier) reviews the guide at its current revision.
 await command("member-4", {
   action: "review", target: guide.id, revision: guide.hash, verdict: "supports", support: "sourced",
   checked: "the whole claim", unchecked: "", evidenceText: "read the source and confirmed the host", text: "guide holds",
 });
 
-// ---- B. the guide owner still cannot confirm, but an unconflicted member can ----
-await assert.rejects(
-  act("member-3", { action: "confirm-solved", text: "mine checks out" }),
-  new RegExp(`you cannot validate this answer independently; it rests on your own ${guide.id}`),
-);
+// ---- B. the guide owner's confirmation covers only the finding; a member who wrote nothing validates ----
+const partial = await act("member-3", { action: "confirm-solved", text: "the finding checks out" });
+assert.match(partial.text, new RegExp(`Recorded your confirmation for the cited work you did not write \\(F${f1.id}\\)`));
+assert.match(partial.text, new RegExp(`validated once a member who did not write ${guide.id} confirms it`));
+assert.equal(partial.confirmation, "partial");
 
 // member-2 held no review itself, but member-4's independent review covers the guide, so member-2 - who
-// neither owns a cited artifact nor authored a cited finding - may validate.
+// wrote none of the cited work - validates outright.
 const confirmed = await act("member-2", { action: "confirm-solved", text: "independent of the guide and the finding" });
 assert.match(confirmed.text, /Validated the SOLVED proposal/, "an unconflicted member validates once the guide has an independent review");
 
