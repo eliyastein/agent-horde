@@ -119,7 +119,7 @@ const fileFinding = async (runId, author, text) =>
 
   // The re-pin does not waive the independent review of the republished revision.
   const confirmArgs = { action: "confirm-solved", text: "checked the updated playbook", revision: run.solved.revision };
-  await assert.rejects(act(runId, "member-2", confirmArgs), new RegExp(`the answer names ${doc.id}, which no unconflicted member has reviewed at the current revision`));
+  await assert.rejects(act(runId, "member-2", confirmArgs), new RegExp(`the answer names ${doc.id}, which nobody other than its owner and the proposer has reviewed at the current revision`));
   await command(runId, "member-3", { action: "review", target: doc.id, revision: next.hash, verdict: "supports", support: "tested", checked: "the corrected probe target", unchecked: "", evidenceText: "re-read the republished playbook", text: "holds" });
 
   // After the re-pin and a current-revision review the validator confirms against the current artifact.

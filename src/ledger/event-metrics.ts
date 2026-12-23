@@ -5,6 +5,8 @@ export interface SolvedConfirmations {
   credited: string[];
   /** Members who confirmed the same proposal after the credited one; their text is in the event. */
   additional: string[];
+  /** Members whose confirmation covered only the cited work they did not write. */
+  partial: string[];
   /** Members whose confirm-solved was bound to a now-superseded answer revision. */
   stale: string[];
 }
@@ -16,7 +18,7 @@ export interface SolvedConfirmations {
  * count cannot disagree with the `solved:` line when a later proposal dropped the validation (#118).
  */
 export function solvedConfirmations(events: HordeEvent[], currentRevision?: string): SolvedConfirmations {
-  const out: SolvedConfirmations = { credited: [], additional: [], stale: [] };
+  const out: SolvedConfirmations = { credited: [], additional: [], partial: [], stale: [] };
   for (const event of events) {
     if (event.action !== "confirm-solved" || event.outcome === "rejected" || event.outcome === "intent") continue;
     const input = event.payload.input as { revision?: unknown } | undefined;
@@ -25,7 +27,8 @@ export function solvedConfirmations(events: HordeEvent[], currentRevision?: stri
       continue;
     }
     const result = event.payload.result as { confirmation?: unknown } | undefined;
-    if (event.outcome === "applied" && result?.confirmation !== "additional") out.credited.push(event.actor);
+    if (event.outcome === "applied" && result?.confirmation === "partial") out.partial.push(event.actor);
+    else if (event.outcome === "applied" && result?.confirmation !== "additional") out.credited.push(event.actor);
     else out.additional.push(event.actor);
   }
   return out;

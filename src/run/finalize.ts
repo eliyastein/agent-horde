@@ -29,7 +29,7 @@ import { countIdeas, parseIdeas, reconcileOwnedIdeas } from "../ledger/ideas.js"
 import type { Idea } from "../ledger/ideas.js";
 import { listResources, pendingCleanups, readRunResources } from "../ledger/resources.js";
 import type { PendingCleanup } from "../ledger/resources.js";
-import { archiveSolved, clearCleanStop, clearSolved, readSolvedState, resolveSolvedState, writeAnswer } from "../ledger/run-signals.js";
+import { archiveSolved, clearCleanStop, clearSolved, readSolvedState, resolveSolvedState, validatedStatus, writeAnswer } from "../ledger/run-signals.js";
 import type { SolvedSignal } from "../ledger/run-signals.js";
 import { childEnv, execPi } from "../member.js";
 import { dataNonce } from "../envelope.js";
@@ -123,9 +123,11 @@ function settleSolved(run: HordeRun): SettledAnswer | undefined {
     run.solved = run.lastRound.proposal;
     run.solvedValidatedBy = run.lastRound.validator;
   }
+  // A confirmation that completed coverage names the partial confirmations it joined.
+  const joined = solvedState.confirm?.member === run.solvedValidatedBy ? solvedState.confirm?.joined ?? [] : [];
   if (run.solved) {
     const status = run.solvedValidatedBy
-      ? `validated by ${run.solvedValidatedBy}`
+      ? validatedStatus(run.solvedValidatedBy, joined)
       : "unvalidated (no independent confirmation)";
     try {
       writeAnswer(run.runDir, run.id, run.solved, status);
@@ -136,7 +138,8 @@ function settleSolved(run: HordeRun): SettledAnswer | undefined {
   clearSolved(run.runDir);
   clearCleanStop(run.runDir);
   if (!run.solved) return undefined;
-  const confirmation = run.solvedValidatedBy ? `peer-confirmed by ${run.solvedValidatedBy}` : "no independent confirmation";
+  const withJoined = joined.length ? ` with ${joined.join(", ")}` : "";
+  const confirmation = run.solvedValidatedBy ? `peer-confirmed by ${run.solvedValidatedBy}${withJoined}` : "no independent confirmation";
   return { proposal: run.solved, status: confirmation };
 }
 
