@@ -56,6 +56,13 @@ post-mortem (#209).
   so such a review stays limited until it is re-recorded with the disclosure in `limits` (#207
   item 1, #209).
 
+- An idea closed as a duplicate of another (`dup of #N`, `covered by #N`, or a claim refused as
+  the same work) no longer reads as coverage nobody checked (#160). The close is refused when #N
+  does not exist. The closer is told whether #N is held, unheld or already closed, with #N's
+  result and any unchecked scope it declared. The member who later closes #N with `done` or
+  `rule-out` is told which ideas were closed as duplicates of it, and to add an idea for any part
+  of their scope that was not executed.
+
 ### Fixed
 
 - An unvalidated SOLVED proposal made after every other member exited no longer commits at once

@@ -14,6 +14,7 @@ import {
 } from "../ledger/findings.js";
 import { textOverlap } from "../ledger/text-match.js";
 import { addIdea, claimIdea, dropIdea, finishIdea, listIdeas, ruleOutIdea, ruleOutUnchecked } from "../ledger/ideas.js";
+import { duplicateCloseNote, inheritedScopeNote, requireDuplicateTarget } from "./duplicate-close.js";
 import type { Idea } from "../ledger/ideas.js";
 import { claimResource, listResources } from "../ledger/resources.js";
 import {
@@ -680,8 +681,14 @@ async function doneAction(ctx: ActionContext): Promise<ActionResult> {
         "Use done only for work that produced a result.",
     );
   }
+  const survivor = requireDuplicateTarget(listIdeas(hordeDir), requireId(params), note);
   const idea = await finishIdea(hordeDir, member, requireId(params), note || undefined);
-  return closedIdea(ctx, idea, `Done #${idea.id}: ${idea.text}`);
+  return closedIdea(ctx, idea, `Done #${idea.id}: ${idea.text}${scopeNotes(hordeDir, idea, survivor)}`);
+}
+
+/** Receipt notes on whose result a duplicate's scope rests, for the idea just closed. */
+function scopeNotes(hordeDir: string, closed: Idea, survivor: Idea | undefined): string {
+  return duplicateCloseNote(closed, survivor) + inheritedScopeNote(listIdeas(hordeDir), closed);
 }
 
 async function dropAction(ctx: ActionContext): Promise<ActionResult> {
@@ -699,8 +706,9 @@ async function ruleOutAction(ctx: ActionContext): Promise<ActionResult> {
         "checked, so nobody cites it as coverage of a check that was never made",
     );
   }
+  const survivor = requireDuplicateTarget(listIdeas(hordeDir), requireId(params), closeNote(params));
   const idea = await ruleOutIdea(hordeDir, member, requireId(params), closeNote(params), params.unchecked);
-  return closedIdea(ctx, idea, `Ruled out #${idea.id}: ${idea.note ?? "dead end"}`);
+  return closedIdea(ctx, idea, `Ruled out #${idea.id}: ${idea.note ?? "dead end"}${scopeNotes(hordeDir, idea, survivor)}`);
 }
 
 /**
