@@ -432,16 +432,33 @@ export function blockingCitations(
   return [...new Map(issues.map((issue) => [`${issue.token}|${issue.message}`, issue])).values()];
 }
 
+/** A citation that opens a clause: at the start of a line, or after a list, cell or bracket delimiter. */
+const CLAUSE_START = "(?<=(?:^|[|(:,;])[ \\t]*)";
+
 /**
- * Remove each offending citation token from generated prose, replacing it with a neutral marker
- * that carries no id or path, so recomputing the warnings over the result does not re-flag it.
+ * Remove each offending citation token from generated prose. Where the token stands alone it goes
+ * with the punctuation that only served it: its own parentheses, a table cell, the separator
+ * joining it to a neighbouring citation, or the space before the word it labelled. Where it is
+ * part of a sentence ("confirmed by V12."), removing it would break the sentence, so a neutral
+ * marker with no id or path takes its place. The marker alone left holes like "Full;
+ * [citation removed] tested" in the operator's deliverable (#174); the section finalize appends
+ * lists what was struck either way.
  */
 export function stripCitations(text: string, tokens: string[]): { text: string; removed: string[] } {
   let out = text;
   const removed: string[] = [];
   for (const token of new Set(tokens)) {
-    const pattern = /^[VR]\d+$/.test(token) ? new RegExp(`\\b${token}\\b`, "g") : new RegExp(escapeRegExp(token), "g");
-    const replaced = out.replace(pattern, "[citation removed]");
+    const t = /^[VR]\d+$/.test(token) ? `\\b${token}\\b` : escapeRegExp(token);
+    const standalone = [
+      new RegExp(`[ \\t]*\\(\\s*${t}\\s*\\)`, "gm"),
+      new RegExp(`(?<=\\|[ \\t]*)${t}(?=[ \\t]*\\|)`, "gm"),
+      new RegExp(`${CLAUSE_START}${t}\\s*(?:[,;/]|\\band\\b|\\bor\\b)\\s*`, "gm"),
+      new RegExp(`\\s*(?:[,;/]|\\band\\b|\\bor\\b)\\s*${t}(?=\\s*(?:[,;.)|\\]]|$))`, "gm"),
+      new RegExp(`${CLAUSE_START}${t}[ \\t]+(?=\\w)`, "gm"),
+    ];
+    let replaced = out;
+    for (const pattern of standalone) replaced = replaced.replace(pattern, "");
+    replaced = replaced.replace(new RegExp(t, "g"), "[citation removed]");
     if (replaced !== out) {
       removed.push(token);
       out = replaced;

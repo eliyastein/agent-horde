@@ -17,7 +17,8 @@ const jiti = createJiti(import.meta.url, {
     typebox: `${DEPS}/typebox/build/index.mjs`,
   },
 });
-const { embedFiles, deliverableTask } = await jiti.import("../src/run/synthesis.ts");
+const { embedFiles, deliverableTask, deliverableCorrectionTask } = await jiti.import("../src/run/synthesis.ts");
+const { acceptCorrection } = await jiti.import("../src/run/finalize.ts");
 
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), "horde-inline-"));
 try {
@@ -54,6 +55,22 @@ try {
   const task = deliverableTask({ id: "R1", prompt: "audit the loader", runDir: dir, hordeDir: dir });
   assert.match(task, /do not re-read a file that appears inline/, "the prompt is inline-aware");
   assert.doesNotMatch(task, /Read these with the read tool:/, "the old read-each-file instruction is gone");
+
+  // #174: the one correction pass names each wrong citation and carries the draft to correct.
+  const correction = deliverableCorrectionTask({ id: "R1", prompt: "audit the loader", runDir: dir, hordeDir: dir }, "# Loader audit\n\nF1 holds (V9).", ["DELIVERABLE.md cites V9 for F1, but V9 reviews F2"]);
+  assert.match(correction, /^The deliverable you wrote for horde run R1 has citations that are objectively wrong:\n\n- DELIVERABLE\.md cites V9 for F1, but V9 reviews F2\n/);
+  assert.match(correction, /Return the complete deliverable with only those citations corrected/);
+  assert.match(correction, /Change nothing else/);
+  assert.ok(correction.endsWith("# Loader audit\n\nF1 holds (V9)."), "the draft is carried verbatim");
+
+  // The corrected text replaces the draft only when it fixed something and is still the whole document.
+  const draft = "x".repeat(1000);
+  assert.equal(acceptCorrection(draft, "y".repeat(990), 3, 1), true);
+  assert.equal(acceptCorrection(draft, "y".repeat(990), 3, 0), true);
+  assert.equal(acceptCorrection(draft, "y".repeat(990), 3, 3), false, "a pass that fixed nothing is dropped");
+  assert.equal(acceptCorrection(draft, "y".repeat(990), 3, 4), false, "a pass that added wrong citations is dropped");
+  assert.equal(acceptCorrection(draft, "y".repeat(799), 3, 0), false, "a truncated or summarized rewrite is dropped");
+  assert.equal(acceptCorrection(draft, "y".repeat(800), 3, 0), true);
 } finally {
   fs.rmSync(dir, { recursive: true, force: true });
 }

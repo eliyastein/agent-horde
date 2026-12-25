@@ -33,7 +33,7 @@ const PLANNER_SYSTEM_PROMPT =
   "into disjoint workstreams that independent teams can work in parallel without overlapping. You " +
   "output only the JSON you are asked for.";
 
-type HelperLabel = "post-mortem" | "deliverable" | "swarm deliverable" | "planner";
+type HelperLabel = "post-mortem" | "deliverable" | "deliverable correction" | "swarm deliverable" | "planner";
 
 /** Run a one-shot pi helper and return its output, or a one-line failure text. */
 async function runHelper(
@@ -228,6 +228,8 @@ export function deliverableTask(run: HordeRun): string {
     `ACCEPTANCE.json. Separate full-scope support, limited/inconclusive checks, disputes, and`,
     `unreviewed claims. A tested mechanism does not establish unchecked reachability or impact.`,
     `Legacy verified= headings are historical metadata, not the authoritative review count.`,
+    `Take any count of accepted, disputed, limited or unreviewed items from ACCEPTANCE.json, and`,
+    `do not state a count that it contradicts.`,
     `Preserve the reporter's support label and attribute stronger checks to their V# review scope. Fold`,
     `every delta finding (tagged delta=#F) into the parent concern it extends, and for each`,
     `concern with a definition in CONCERNS.md, state it once rather than repeating the same`,
@@ -274,6 +276,44 @@ export async function runDeliverable(state: HordeState, run: HordeRun): Promise<
   run.deliverableAbort = controller;
   try {
     return (await runHelper("deliverable", invocation, { cwd: run.cwd, signal: controller.signal })).text;
+  } finally {
+    run.deliverableAbort = undefined;
+  }
+}
+
+/** The task for the one correction pass a deliverable gets when its citations are objectively wrong. */
+export function deliverableCorrectionTask(run: HordeRun, draft: string, errors: string[]): string {
+  return [
+    `The deliverable you wrote for horde run ${run.id} has citations that are objectively wrong:`,
+    ``,
+    ...errors.map((error) => `- ${error}`),
+    ``,
+    `Return the complete deliverable with only those citations corrected. For each one, cite the`,
+    `review or resource that does support the sentence at the current revision, when`,
+    `COLLABORATION.md or RESOURCES.md records one. Otherwise remove the citation and reword the`,
+    `sentence so it claims only what the ledgers support. Change nothing else: keep every other`,
+    `sentence, table and heading as it is. Output only markdown.`,
+    ``,
+    `The deliverable as written:`,
+    ``,
+    draft,
+  ].join("\n");
+}
+
+/**
+ * Send a deliverable back to its writer once with its wrong citations named. Finalize used to
+ * strike them and leave markers in the operator's text; the writer can cite the right review or
+ * reword the sentence, which a string replacement cannot (#174).
+ */
+export async function correctDeliverable(state: HordeState, run: HordeRun, draft: string, errors: string[]): Promise<string | undefined> {
+  if (state.disposed) return undefined;
+  const invocation = helperInvocation(run, "deliverable-sessions", DELIVERABLE_SYSTEM_PROMPT, deliverableCorrectionTask(run, draft, errors));
+  const controller = new AbortController();
+  run.deliverableAbort = controller;
+  try {
+    // On a failed pass the draft stands, and the wrong citations are struck from it as before.
+    const result = await runHelper("deliverable correction", invocation, { cwd: run.cwd, signal: controller.signal });
+    return result.failed ? undefined : result.text;
   } finally {
     run.deliverableAbort = undefined;
   }

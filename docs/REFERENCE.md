@@ -521,7 +521,11 @@ mixed-concern clusters, unknown R# citations, and cited paths that do not exist 
 and templates with a date or placeholder slot, such as `logs/gate-YYYY-MM-DD.jsonl` or
 `out/<id>.json`, are not checked). DELIVERABLE.md is also warned when it cites an artifact
 ACCEPTANCE.md does not accept without saying so in the citing paragraph, or cites a V# for an
-F# or A# whose current revision that review did not check. COLLABORATION.md marks each review
+F# or A# whose current revision that review did not check. A deliverable that cites an unknown
+R#, or a V# of another target or an earlier revision, goes back to the synthesis member once with
+those citations named (`deliverable-corrected` in events.jsonl). Any still wrong after that are
+struck and listed under "Citation errors (removed)": one that stood alone goes with its
+punctuation, and one that is part of a sentence leaves `[citation removed]`. COLLABORATION.md marks each review
 of a revision its target has since left as `EARLIER REVISION`. A killed
 member's summary is reconstructed from its last board post. The message injected into the parent
 carries a one-line diagnosis and, when generated, the post-mortem text.

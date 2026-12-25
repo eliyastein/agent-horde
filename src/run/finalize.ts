@@ -42,7 +42,7 @@ import { buildDiagnosis } from "./diagnosis.js";
 import { recordLifecycle, recordPhase } from "./lifecycle.js";
 import { reapRunProcesses } from "./reap.js";
 import { noteRunFinalized, noteRunReported } from "./swarm-finalize.js";
-import { runDeliverable, runPostmortem } from "./synthesis.js";
+import { correctDeliverable, runDeliverable, runPostmortem } from "./synthesis.js";
 import type { HordeRun, HordeState, Swarm } from "./types.js";
 import { REPORT_TYPE, refreshRun, reportDetails, safeNotify } from "./ui.js";
 
@@ -464,6 +464,14 @@ function writeRunReports(
   return reportInput;
 }
 
+/**
+ * A correction pass is kept only when it fixed something and returned the whole document: fewer
+ * wrong citations than the draft, and not a truncated or summarized rewrite.
+ */
+export function acceptCorrection(draft: string, corrected: string, before: number, after: number): boolean {
+  return after < before && corrected.length >= draft.length * 0.8;
+}
+
 /** Generate DELIVERABLE.md and append a capped block of its verification warnings. */
 async function produceDeliverable(
   state: HordeState,
@@ -476,12 +484,24 @@ async function produceDeliverable(
   // Objectively-wrong citations (a missing resource, a nonexistent path, or a V# reviewing a
   // different target or an earlier revision) are struck from the prose, not carried as an advisory
   // the deliverable keeps standing on.
-  const blocking = blockingCitations(run, run.deliverable, ledgers.resources, ledgers.findings);
   // Only unambiguous ids (V#, R#) are excised; a cited path is often a topical reference to an
   // external file (ads.txt, sellers.json), so striking it would corrupt the sentence. A bad path
   // stays in place and reappears below as an ordinary advisory instead.
-  const removed = strippableCitations(blocking);
-  if (removed.length > 0) run.deliverable = stripCitations(run.deliverable, removed.map((issue) => issue.token)).text;
+  const wrong = (text: string) => strippableCitations(blockingCitations(run, text, ledgers.resources, ledgers.findings));
+  let draft: string = run.deliverable;
+  let removed = wrong(draft);
+  if (removed.length > 0) {
+    // The writer gets one pass to fix them; whatever is still wrong after it is struck.
+    const corrected = await correctDeliverable(state, run, draft, removed.map((issue) => issue.message));
+    const left = corrected ? wrong(corrected) : removed;
+    if (corrected && acceptCorrection(draft, corrected, removed.length, left.length)) {
+      await recordLifecycle(run, "deliverable-corrected", { asked: removed.map((issue) => issue.token), left: left.map((issue) => issue.token) });
+      draft = corrected;
+      removed = left;
+    }
+  }
+  if (removed.length > 0) draft = stripCitations(draft, removed.map((issue) => issue.token)).text;
+  run.deliverable = draft;
   // The soft advisory warnings are recomputed over the struck text, so the removed ids are gone.
   const warnings = generatedArtifactWarnings(
     run,

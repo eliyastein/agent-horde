@@ -58,6 +58,13 @@ post-mortem (#209).
 
 ### Fixed
 
+- A deliverable with objectively wrong citations (an unknown R#, or a V# that reviews another
+  target or an earlier revision) goes back to the synthesis member once, with each one named, to
+  cite the right review or reword the sentence. Before, finalize struck them and left
+  `[citation removed]` holes in the operator's text. A citation still wrong after that pass is
+  struck: one that stood alone (in a list, a table cell or parentheses) is removed with its
+  punctuation, and only one that is part of a sentence leaves the marker. The synthesis member is
+  also told to take counts of accepted, disputed and unreviewed items from ACCEPTANCE.json (#174).
 - An unvalidated SOLVED proposal made after every other member exited no longer commits at once
   when another member could validate it. Committing stopped the run, which skipped the repair
   phase, so the parent never asked a validator and the answer ended `solved-unvalidated`. The
