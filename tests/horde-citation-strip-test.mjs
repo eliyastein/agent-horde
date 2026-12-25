@@ -14,7 +14,7 @@ const citations = await jiti.import("../src/citations.ts");
 {
   const text = "Support: F9 is confirmed by V280. See `recon/missing-zz9.md`. Also R9 and R90 and the V8 engine.";
   const { text: out, removed } = citations.stripCitations(text, ["V280", "R9", "recon/missing-zz9.md"]);
-  assert.ok(out.includes("[citation removed]"), "offending tokens replaced with a neutral marker");
+  assert.ok(out.includes("confirmed by [citation removed]."), "a citation that is part of a sentence leaves a neutral marker");
   assert.ok(!out.includes("V280"), "V280 struck");
   assert.ok(!out.includes("recon/missing-zz9.md"), "the nonexistent path struck");
   assert.ok(out.includes("R90"), "a word-boundary neighbour (R90) is not struck by the R9 token");
@@ -24,6 +24,19 @@ const citations = await jiti.import("../src/citations.ts");
   // The replacement marker carries no id or path, so recomputing detection over it does not re-flag.
   const second = citations.stripCitations(out, ["V280", "R9"]);
   assert.deepEqual(second.removed, [], "nothing left to strip after the first pass");
+}
+
+// ---- a citation that stands alone is removed with its punctuation, leaving no marker (#174) -------
+{
+  const strip = (text, ...tokens) => citations.stripCitations(text, tokens).text;
+  assert.equal(strip("Full; V12 tested, reattested V13", "V12"), "Full; tested, reattested V13", "the hole #174 reported");
+  assert.equal(strip("Supported by review (V280) and by the harness.", "V280"), "Supported by review and by the harness.", "its own parentheses go with it");
+  assert.equal(strip("| F3 | full | V7, V8 |", "V7"), "| F3 | full | V8 |", "the first of a list");
+  assert.equal(strip("| F3 | full | V7, V8 |", "V8"), "| F3 | full | V7 |", "the last of a list");
+  assert.equal(strip("| F3 | full | V8 |", "V8"), "| F3 | full |  |", "a table cell of its own");
+  assert.equal(strip("Reviews: V4, V5 and V6.", "V6"), "Reviews: V4, V5.", "a trailing 'and' item");
+  assert.equal(strip("Harness (R9) ran twice.\nSee V70 and V7.", "V7"), "Harness (R9) ran twice.\nSee V70.", "V70 is not V7");
+  assert.equal(strip("Confirmed by V4 and V5 against R90.", "V5"), "Confirmed by V4 and [citation removed] against R90.", "mid-sentence keeps the marker");
 }
 
 // ---- blockingCitations flags a missing resource and a nonexistent path, not the valid ones -------
