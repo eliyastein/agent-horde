@@ -1,5 +1,5 @@
 import type { ExtensionCommandContext } from "@earendil-works/pi-coding-agent";
-import { oneLine } from "../format.js";
+import { envNumber, oneLine } from "../format.js";
 import { loadCollaborationReport } from "../collaboration-report.js";
 import { openMessages } from "../ledger/collaboration.js";
 import { postBoard } from "../ledger/board.js";
@@ -11,6 +11,7 @@ import {
   REPEAT_CONTEST_LIMIT, resolveSolvedState, unansweredContests, writeAnswer,
 } from "../ledger/run-signals.js";
 import type { SolvedSignal } from "../ledger/run-signals.js";
+import { repairValidatorFor } from "./answer-validation.js";
 import { requestCleanStop } from "./controls.js";
 import { recordLifecycle } from "./lifecycle.js";
 import type { HordeRun } from "./types.js";
@@ -107,6 +108,7 @@ function clearProposal(run: HordeRun, blockers: number[] = []): void {
   run.solvedValidatedAt = undefined;
   run.solvedCollabNotice = undefined;
   run.solvedOmittedNoted = undefined;
+  run.solvedRepairNotice = undefined;
 }
 
 /**
@@ -371,6 +373,28 @@ function bankSolved(run: HordeRun, proposal: SolvedSignal, validator: string | u
   refreshRun(run);
 }
 
+/**
+ * Committing stops the run, and a stopped run gets no repair phase. With nobody else running, an
+ * unvalidated answer that another member could validate is left pending instead: discovery ends
+ * when its proposer exits, and the repair phase asks that member to confirm it (#189).
+ */
+function awaitsRepairValidation(run: HordeRun): boolean {
+  if (run.untilStop || envNumber("PI_HORDE_REPAIR_ROUNDS", 4) <= 0) return false;
+  const validator = repairValidatorFor(run);
+  if (!validator) return false;
+  if (!run.solvedRepairNotice) {
+    run.solvedRepairNotice = true;
+    safeNotify(run, `horde ${run.id}: solved proposal awaits validation; ${validator.name} is asked after discovery`, "info");
+    void postBoard(
+      run.hordeDir,
+      "parent",
+      `SOLVED proposal by ${run.solved?.member ?? "?"} is not validated and no other member is running; ` +
+        `once discovery ends, ${validator.name} is asked to confirm or contest it.`,
+    );
+  }
+  return true;
+}
+
 function commitSolved(
   run: HordeRun,
   ctx: ExtensionCommandContext,
@@ -452,6 +476,7 @@ export function checkSolved(run: HordeRun, ctx: ExtensionCommandContext): void {
   const waited = Date.now() - Date.parse(solved.at);
   const timedOut = Number.isFinite(waited) && waited >= SOLVED_CONFIRM_MS;
   if (!validator && othersRunning && !timedOut) return;
+  if (!validator && !othersRunning && awaitsRepairValidation(run)) return;
   commitSolved(run, ctx, validator);
 }
 
