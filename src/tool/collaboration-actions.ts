@@ -58,6 +58,17 @@ function evidenceRefs(state: CollaborationState, refs: string[] = []): string[] 
       resolved.push(...review.evidence);
       continue;
     }
+    // A peer message names its evidence the same way: what it was sent with, then what it was
+    // answered with. Citing the Q# was the one rejection left where the record held the answer (#151).
+    const message = state.messages.find((m) => m.id === id);
+    if (message) {
+      const cited = [...message.evidence, ...(message.responseEvidence ?? [])];
+      if (cited.length === 0) {
+        throw new Error(`horde: ${id} is a message with no recorded evidence to cite; attach evidence to its target (${message.target}) first, or name ${id} as the target`);
+      }
+      resolved.push(...cited);
+      continue;
+    }
     // Evidence ids share the event counter, so the E# of the event that recorded V#, A# or Q# is
     // the guess a member makes when it knows the record but not its evidence.
     const recorded = recordedAtEvent(state, id);

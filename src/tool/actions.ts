@@ -117,6 +117,35 @@ function ideaAuthor(hordeDir: string, runId: string | undefined, id: number): st
   return created?.actor;
 }
 
+/**
+ * Why each idea was dropped earlier in this run, oldest first, from the event log. A drop returns
+ * the idea to the pool with no note on its line, and its reason went only to the board, so three
+ * members in turn claimed one idea and diagnosed the same missing capability (#163).
+ */
+function earlierDrops(hordeDir: string, runId: string | undefined): Map<number, string[]> {
+  const drops = new Map<number, string[]>();
+  if (!runId) return drops;
+  for (const event of readEvents(hordeDir, runId)) {
+    if (event.action !== "drop" || event.outcome !== "applied") continue;
+    const input = event.payload.input as { id?: unknown; text?: unknown; note?: unknown } | undefined;
+    if (typeof input?.id !== "number") continue;
+    const reason = oneLine(String(input.text ?? input.note ?? ""), 200) || "no reason given";
+    drops.set(input.id, [...(drops.get(input.id) ?? []), `${event.actor}: ${reason}`]);
+  }
+  return drops;
+}
+
+/** The claim receipt's account of earlier drops of the idea, so the claimant starts from them. */
+function droppedBeforeNote(ctx: ActionContext, id: number): string {
+  const reasons = earlierDrops(ctx.hordeDir, ctx.runId).get(id);
+  if (!reasons) return "";
+  return (
+    `\nNote: #${id} was dropped ${reasons.length === 1 ? "once" : `${reasons.length} times`} in this run (${reasons.join("; ")}). ` +
+    "Start from that: if the same obstacle still holds, do not diagnose it again. Record it once with 'horde fact', unless a fact " +
+    "already states it, so the next member reads it there, and take other work."
+  );
+}
+
 function requireRun(ctx: ActionContext): string {
   if (!ctx.runId) throw new Error(`horde: ${ctx.params.action} needs an active run`);
   return ctx.runId;
@@ -148,9 +177,15 @@ function ideaLine(idea: Idea): string {
   return `#${idea.id} [${idea.mark}]${owner} ${idea.text}${note}`;
 }
 
-function listAction({ hordeDir, siblings }: ActionContext): ActionResult {
+function listAction({ hordeDir, siblings, runId }: ActionContext): ActionResult {
   const ideas = listIdeas(hordeDir);
-  const own = ideas.length === 0 ? "IDEAS.md has no ideas yet" : ideas.map(ideaLine).join("\n");
+  const drops = earlierDrops(hordeDir, runId);
+  // An open idea shows why it was last dropped, so the reason is read before the idea is claimed.
+  const withDrop = (idea: Idea): string => {
+    const last = idea.mark === " " ? drops.get(idea.id)?.at(-1) : undefined;
+    return last ? `${ideaLine(idea)} (dropped by ${last})` : ideaLine(idea);
+  };
+  const own = ideas.length === 0 ? "IDEAS.md has no ideas yet" : ideas.map(withDrop).join("\n");
   // Only closed ideas cross hordes: results prevent re-derivation, open ones would invite claims.
   const shared = siblingSections(siblings, "done and ruled-out ideas", (dir) =>
     listIdeas(dir).filter((idea) => idea.mark === "x" || idea.mark === "!").map(ideaLine));
@@ -499,7 +534,7 @@ async function claimAction(ctx: ActionContext): Promise<ActionResult> {
     ? `\nWarning: #${overlap.id} held by ${overlap.owner} covers a similar slice ("${overlap.text}"). ` +
       `Coordinate: take a distinct angle, or attach evidence to #${overlap.id} with a finding or contest.`
     : "";
-  return { text: `Claimed #${idea.id}: ${idea.text}${warning}${reproducedOverlap(ctx, idea)}`, id: idea.id };
+  return { text: `Claimed #${idea.id}: ${idea.text}${warning}${reproducedOverlap(ctx, idea)}${droppedBeforeNote(ctx, idea.id)}`, id: idea.id };
 }
 
 /** The port a resource note names, if any, as a bare number so two notes can be compared. */

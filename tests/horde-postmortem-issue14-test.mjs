@@ -117,6 +117,29 @@ const ideaById = (id) => ideas.listIdeas(hordeDir).find((idea) => idea.id === id
     new RegExp(`${questionEvent} is the event that recorded ${question.id}, not evidence; cite the evidence on ${question.id} instead: ${prior.id}`),
   );
   await assert.rejects(command(runId, "member-3", { action: "message", target, kind: "question", text: "nothing there", refs: ["E999999"] }), /horde: unknown evidence E999999$/, "an E# that recorded nothing keeps the bare error");
+
+  // #151 citation symmetry: a directly cited Q# resolves to its evidence, as a V# does.
+  const viaQuestion = (await command(runId, "member-2", { action: "message", target, kind: "note", text: "as asked in the question", refs: [question.id] })).message;
+  assert.deepEqual(viaQuestion.evidence, [prior.id], "the Q# stands for the evidence it was sent with");
+  const answerEvidence = (await command(runId, "member-1", { action: "attach", target, relation: "supports", text: "origin header captured" })).evidenceRecord;
+  await command(runId, "member-1", { action: "respond", target: question.id, revision: findings.findingRevision(f1), text: "the deployed one", refs: [answerEvidence.id] });
+  const answered = (await command(runId, "member-2", { action: "message", target, kind: "note", text: "per the answered question", refs: [question.id, prior.id] })).message;
+  assert.deepEqual(answered.evidence, [prior.id, answerEvidence.id], "an answered Q# adds the response's evidence, each E# once");
+  const bare = (await command(runId, "member-3", { action: "message", target, kind: "question", text: "is the header required?" })).message;
+  await assert.rejects(
+    command(runId, "member-2", { action: "message", target, kind: "note", text: "see the open question", refs: [bare.id] }),
+    new RegExp(`horde: ${bare.id} is a message with no recorded evidence to cite; attach evidence to its target \\(${target}\\) first, or name ${bare.id} as the target$`),
+  );
+  await assert.rejects(
+    command(runId, "member-3", { action: "message", target, kind: "question", text: "see the artifact", refs: [artifact.id] }),
+    new RegExp(`unknown evidence ${artifact.id}; ${artifact.id} is not evidence, refs take E# ids`),
+    "a directly cited artifact carries no evidence and is still refused",
+  );
+  await assert.rejects(
+    command(runId, "member-2", { action: "message", target, kind: "note", text: "again", refs: [questionEvent] }),
+    new RegExp(`${questionEvent} is the event that recorded ${question.id}, not evidence`),
+    "the E#-of-record hint from #14 is unchanged",
+  );
 }
 
 // ---- D. a deliverable citing a project file by bare name is not warned about a missing path ---------
