@@ -9,6 +9,11 @@ post-mortem (#209).
 
 ### Changed
 
+- A repair attempt is asked to wrap up shortly before its allowance runs out: about three turns
+  before its token or turn cap, or in the last quarter of its time (#173). Tools other than
+  `horde` are then refused, and the member is told to respond to the requests it worked on and
+  summarize. The allowance is still a hard stop. Before, an attempt was killed at its cap with no
+  warning, mid-call, leaving no response and no summary. `repair-end` records the ask as `wrapUp`.
 - An artifact can be replaced with a corrected version: a new artifact published with
   `supersedes: N` replaces A#N, as `supersedes: F#` does for findings, and any member may publish
   it (#216). A byte-identical replacement is refused. The replaced artifact stops counting as an

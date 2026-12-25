@@ -76,7 +76,7 @@ const repairTask = prompt.taskMarkdown({ id: "R3", prompt: "p", count: 2, starte
 assert.match(repairTask, /^Budget: none$/m);
 assert.match(
   repairTask,
-  /^Repair caps: each wind-down repair attempt gets at least 40000 input\+output tokens and 60s, at most 40 turns, and is stopped at its allowance$/m,
+  /^Repair caps: each wind-down repair attempt gets at least 40000 input\+output tokens and 60s, at most 40 turns, is asked to wrap up about three turns before its allowance, and is stopped at it$/m,
   "an unbudgeted run still states the caps a repair is stopped at (#173)",
 );
 assert.equal(prompt.parseTaskMarkdown(repairTask).prompt, "p", "the extra header line does not leak into the prompt");

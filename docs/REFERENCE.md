@@ -81,6 +81,10 @@ tools.
    review requests, so a revision about to be replaced is not reviewed first. Each round serves a member at most once, but a round other than the last
    ends early when the only blocking threads left belong to members it already served, so a
    requester rechecks a correction before unserved members' non-blocking threads.
+   About three turns before an attempt's token or turn allowance, or in the last quarter of its
+   time (at most a minute), the member is asked to wrap up: tools other than `horde` are refused
+   and it is told to respond to what it worked on and summarize. The allowance itself is still a
+   hard stop, and `repair-end` records the ask as `wrapUp`.
    A user stop skips this phase.
 4. **Finalize.** Acceptance is frozen (`ACCEPTANCE.*`, `snapshot/`), resource cleanup commands
    run, any process a member left running (a listener started with `nohup ... &`, found by the

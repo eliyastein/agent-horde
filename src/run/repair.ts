@@ -5,6 +5,7 @@ import { inboxFor } from "../tool/inbox.js";
 import { collaborationState, openMessages } from "../ledger/collaboration.js";
 import type { CollaborationState, PeerMessage } from "../ledger/collaboration.js";
 import { recordEvent } from "../ledger/events.js";
+import { clearCleanStop, readCleanStop, REPAIR_CAP_LABEL, writeCleanStop } from "../ledger/run-signals.js";
 import type { EventContext } from "../ledger/events.js";
 import { recordPhase } from "./lifecycle.js";
 import { envNumber } from "../format.js";
@@ -337,6 +338,60 @@ interface FirstTurnCost {
 }
 
 /**
+ * How much of its allowance a repair attempt keeps for wrapping up: a few turns at its own average
+ * cost per turn, and a quarter of its time share up to a minute.
+ */
+const REPAIR_WRAP_UP = { turns: 3, timeShare: 0.25, maxMs: 60_000 };
+
+type RepairStop = NonNullable<MemberState["repairStopReason"]>;
+
+/**
+ * The limits of one repair attempt. Its token, turn and time allowances are hard: reaching one
+ * kills it, as does a run stop. Shortly before, while the allowance still covers a few turns, the
+ * member is asked to wrap up through the same clean-stop sentinel a run stop uses, so it responds
+ * to what it worked on and summarizes; `repair-end` records that as `wrapUp`. An attempt killed at the allowance with no warning was cut
+ * off mid-call with no summary and no response, so the spend bought nothing (#173).
+ */
+function repairCap(launch: RunLaunch, member: MemberState, allowance: RepairLimits & { ms: number }, deadline: number) {
+  const { run } = launch;
+  const spent = (): number => member.usage.input + member.usage.output;
+  const wrapBy = deadline - Math.min(REPAIR_WRAP_UP.maxMs, Math.ceil(allowance.ms * REPAIR_WRAP_UP.timeShare));
+  const wrapTurns = Math.max(1, allowance.turns - REPAIR_WRAP_UP.turns);
+  let asked: RepairStop | undefined;
+  let killed = false;
+  const log = (line: string) => fs.appendFileSync(path.join(run.runDir, `${member.name}.log`), `${line}; allowance=${JSON.stringify(allowance)}; observed tokens=${spent()} turns=${member.turns}\n`);
+  const kill = (reason: RepairStop) => {
+    if (killed) return;
+    killed = true;
+    member.repairStopReason = reason;
+    log(`[horde] repair stop: ${reason}`);
+    hardStopMembers(run, [member.name]);
+  };
+  const ask = (reason: RepairStop) => {
+    asked = reason;
+    log(`[horde] repair cap near: ${reason}; asked to wrap up`);
+    writeCleanStop(run.runDir, { runId: run.id, members: [member.name], at: new Date().toISOString(), label: REPAIR_CAP_LABEL });
+  };
+  const check = () => {
+    if (killed) return;
+    const reason = stopReason(launch);
+    if (reason) return kill(reason);
+    if (spent() >= allowance.tokens) return kill("tokens");
+    if (member.turns >= allowance.turns) return kill("turns");
+    if (Date.now() >= deadline) return kill("time");
+    if (asked) return;
+    const turnCost = member.turns > 0 ? spent() / member.turns : 0;
+    if (member.turns > 0 && spent() + turnCost * REPAIR_WRAP_UP.turns >= allowance.tokens) ask("tokens");
+    else if (member.turns >= wrapTurns) ask("turns");
+    else if (Date.now() >= wrapBy) ask("time");
+  };
+  const dispose = () => {
+    if (readCleanStop(run.runDir)?.label === REPAIR_CAP_LABEL) clearCleanStop(run.runDir);
+  };
+  return { check, kill, dispose, asked: () => asked };
+}
+
+/**
  * A finished worker receives a fresh, bounded attempt with a precise evidence handoff. The time
  * share is the allowance recorded and the deadline is derived from it once, so the record cannot
  * read a millisecond under the floor the share was raised to.
@@ -363,24 +418,16 @@ async function repairMember(phase: RepairPhase, member: MemberState, ms: number,
     "Handle blockers and artifact reviews before administrative threads. For review requests, independently check the current revision against its artifact kind and criteria and record evidence plus a scoped review. " +
     "For corrections, repair, publish, and respond with the current hash. Requesters recheck and resolve or defer with evidence. Preserve unchecked limits. Do not reopen unrelated work.";
   const spent = (): number => member.usage.input + member.usage.output;
-  const halt = (reason: NonNullable<MemberState["repairStopReason"]>) => {
-    if (member.repairStopReason) return;
-    member.repairStopReason = reason;
-    fs.appendFileSync(path.join(run.runDir, `${member.name}.log`), `[horde] repair stop: ${reason}; allowance=${JSON.stringify(allowance)}; observed tokens=${spent()} turns=${member.turns}\n`);
-    hardStopMembers(run, [member.name]);
-  };
+  const cap = repairCap(launch, member, allowance, deadline);
+  const halt = cap.kill;
   const check = () => {
     if (firstTurn === undefined && member.turns > 0) {
       const { input, output, cacheRead, cacheWrite } = member.usage;
       firstTurn = { turns: member.turns, input, output, cacheRead, cacheWrite };
     }
-    const reason = stopReason(launch);
-    if (reason) halt(reason);
-    else if (spent() >= allowance.tokens) halt("tokens");
-    else if (member.turns >= allowance.turns) halt("turns");
-    else if (Date.now() >= deadline) halt("time");
+    cap.check();
   };
-  const timeout = setTimeout(() => halt("time"), Math.max(1, deadline - Date.now()));
+  const timeout = setTimeout(check, Math.max(1, deadline - Date.now()));
   const watchdog = setInterval(check, 100);
   try {
     const held = heldThreads(phase, member);
@@ -396,13 +443,14 @@ async function repairMember(phase: RepairPhase, member: MemberState, ms: number,
     }
     const unchanged = noteUnchanged(phase, member, queue);
     await recordEvent({ ...ctx, attempt: member.attempt }, "repair-end", { payload: {
-      cause: member.endCause, stopReason: member.repairStopReason, allowance, usage: member.usage, turns: member.turns, firstTurn,
+      cause: member.endCause, stopReason: member.repairStopReason, ...(cap.asked() ? { wrapUp: cap.asked() } : {}), allowance, usage: member.usage, turns: member.turns, firstTurn,
       messages: queue.map((m) => m.id), unchanged,
     } });
     if (unchanged.length) await recordStalled(phase, member);
   } finally {
     clearTimeout(timeout);
     clearInterval(watchdog);
+    cap.dispose();
     run.repairTokens = (run.repairTokens ?? 0) + spent();
     member.turns += prior.turns;
     member.toolCalls += prior.toolCalls;

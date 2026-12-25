@@ -337,7 +337,7 @@ export function contextCapLine(contextCap: number | undefined): string {
 function repairCapsLine(caps: { tokens: number; ms: number; turns: number }): string {
   return (
     `Repair caps: each wind-down repair attempt gets at least ${caps.tokens} input+output tokens and ` +
-    `${Math.round(caps.ms / 1000)}s, at most ${caps.turns} turns, and is stopped at its allowance`
+    `${Math.round(caps.ms / 1000)}s, at most ${caps.turns} turns, is asked to wrap up about three turns before its allowance, and is stopped at it`
   );
 }
 
