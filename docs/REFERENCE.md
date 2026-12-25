@@ -59,9 +59,11 @@ tools.
    artifact revisions that have been stable for a minute to the running non-owner with the fewest
    open review requests. A member with no ledger write for `PI_HORDE_STALL_MS`, or one that exits
    with `model_error`, `no_output`, or `exit_nonzero`, is reset: its ideas return to the pool and
-   a fresh session takes its name, up to `PI_HORDE_RESET_CAP` times. A member that finishes with
-   blocking requests to it unanswered is reset the same way, once per request, and told which Q#
-   it owes, also while a solved proposal is pending. A member whose session the provider's safety
+   a fresh session takes its name, up to `PI_HORDE_RESET_CAP` times. The fresh session is told
+   which of its findings, resources and open requests the earlier one left it. A member that
+   finishes with blocking requests to it unanswered is reset once per request, also while a solved
+   proposal is pending: when its context was at most 100k tokens it resumes its own session with
+   the Q# it owes and keeps its claims, otherwise a fresh session is told which Q# it owes. A member whose session the provider's safety
    system declined ends with `refused` and is not reset, since a fresh session would send the
    same task and be declined again: it stays down, its ideas return to the pool, and BOARD.md
    says why.
@@ -395,7 +397,8 @@ from the same actor as an idempotent retry. The parent appends its own lifecycle
 - **Verifier.** The verifier's idea claims are refused while other members' findings await its
   review at their current revision, or while an artifact review assigned to it is open; the pending F# list follows every review, reattest and board
   post. A verifier whose session closes with critical or high-importance findings unreviewed is
-  reset once more into a fresh session that owes them, within `PI_HORDE_RESET_CAP`. SUMMARY.md
+  reset once more to review them, within `PI_HORDE_RESET_CAP`: it resumes its own session when its
+  context was at most 100k tokens, and starts a fresh one otherwise. SUMMARY.md
   derives its coverage sentence from the review records and names the unreviewed F#.
 - **Reproductions.** A finding with an independent corroborator or a full-scope review is
   settled: a claim whose text overlaps it is told to bring a new vector as `deltaOf`, and a

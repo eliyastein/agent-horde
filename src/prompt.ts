@@ -930,7 +930,7 @@ function memberDiagnosis(input: RunReportInput): string[] {
   if (input.resets && input.resets.length > 0) {
     lines.push(
       `- resets: ${input.resets
-        .map((reset) => `${reset.member} (${reset.reason})`)
+        .map((reset) => `${reset.member} (${reset.reason}${reset.resumed ? ", resumed its session" : ""})`)
         .join(", ")}`,
     );
   }
@@ -1128,8 +1128,9 @@ function resetsSection(input: RunReportInput): string[] {
   for (const reset of input.resets) {
     const released = reset.released.map((id) => `#${id}`).join(", ") || "none";
     const closed = reset.closed.map((id) => `#${id}`).join(", ") || "none";
-    lines.push(
-      `- ${formatClock(new Date(reset.at))} ${reset.member}: ${reset.reason}; ` +
+    lines.push(reset.resumed
+      ? `- ${formatClock(new Date(reset.at))} ${reset.member}: ${reset.reason}; resumed its session after ${reset.turns} turns, ${reset.toolCalls} tool calls, ${formatTokens(reset.tokens)} tok; nothing released`
+      : `- ${formatClock(new Date(reset.at))} ${reset.member}: ${reset.reason}; ` +
         `released ${released}; closed ${closed}; lost ${reset.turns} turns, ` +
         `${reset.toolCalls} tool calls, ${formatTokens(reset.tokens)} tok`,
     );

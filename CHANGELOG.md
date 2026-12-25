@@ -22,6 +22,13 @@ post-mortem (#209).
   and resolves nothing while any latest review refutes it. Reviews by the owners of the original
   target and of any replacement do not count. Before, any non-refuting review by someone other
   than the current owner resolved it, including a partial one (#216).
+- A member reset because it finished with a blocking request or a verifier review still owed now
+  resumes its own session when its context was at most 100k tokens (#191). It keeps its claims and
+  is sent only the work it owes. A fresh session discarded that context: one such reset threw
+  away 147 turns, about a quarter of a run's tokens, then spent its budget re-reading the
+  ledgers. A crash, a stall or a larger context still gets a fresh session, which is now told the
+  findings, resources and open requests its earlier session left it. REPORT.md marks a resumed
+  reset as losing nothing.
 - `confirm-solved` counts a confirmation for the cited findings and artifacts its member did not
   write, and validates the proposal once the confirmations of its revision together cover every
   cited item (#189). A member who wrote any cited item used to be refused outright, so a run where
