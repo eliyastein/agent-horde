@@ -3,7 +3,7 @@ import * as path from "node:path";
 import { dataNonce, frameData } from "../envelope.js";
 import { listFindingsForRun } from "../ledger/findings.js";
 import { requireParam, requireText } from "../ledger/files.js";
-import { collaborationState, declaresOutOfClaim, hasUncheckedScope, openMessages, projectCollaboration } from "../ledger/collaboration.js";
+import { artifactSuccessor, collaborationState, declaresOutOfClaim, hasUncheckedScope, openMessages, projectCollaboration } from "../ledger/collaboration.js";
 import type { ArtifactRecord, CollaborationState, PeerMessage } from "../ledger/collaboration.js";
 import { readEvents, transactEvent } from "../ledger/events.js";
 import type { EventContext, EventDraft } from "../ledger/events.js";
@@ -219,12 +219,17 @@ function publishArtifact(c: CollaborationCommand): EventDraft {
   if (p.target && !existing) throw new Error("horde: unknown artifact A#");
   if (existing && existing.owner !== ctx.actor) throw new Error("horde: only the artifact owner may publish its revision; request a repair");
   if (existing && p.revision !== existing.hash) throw new Error("horde: publish requires the previous revision hash");
+  const successor = existing && artifactSuccessor(state.artifacts, existing.id);
+  if (successor) throw new Error(`horde: ${existing.id} was superseded by ${successor.id}; publish a revision of ${successor.id} instead`);
+  const supersedes = supersededArtifact(c, existing);
   const retained = retainArtifact(ctx, requireParam(p.artifactPath, "artifactPath", p.action));
   const kind = p.artifactKind ?? existing?.kind ?? "runnable";
   if (existing && kind !== (existing.kind ?? "runnable")) throw new Error("horde: artifact kind is immutable; publish a distinct artifact for a different acceptance contract");
+  if (supersedes && kind !== (supersedes.kind ?? "runnable")) throw new Error(`horde: ${supersedes.id} is a ${supersedes.kind ?? "runnable"} artifact; its replacement must be the same kind`);
   if (kind === "document" && !/\.(?:md|markdown|txt|rst|adoc|pdf)$/i.test(retained.path)) {
     throw new Error("horde: document artifacts require a document extension (.md, .txt, .rst, .adoc, .pdf); executable outputs require artifactKind=runnable");
   }
+  if (supersedes && supersedes.hash === retained.hash) throw new Error(`horde: ${retained.path} is byte-identical to ${supersedes.id}; a replacement must change the file`);
   const criteria = requireParam(p.criteria, "criteria", p.action);
   const dependencies = (p.dependsOn ?? []).map((target) => ({ target, revision: targetInfo(ctx, state, target).revision }));
   if (dependencies.some((d) => d.target === p.target)) throw new Error("horde: artifact cannot depend on itself");
@@ -238,8 +243,26 @@ function publishArtifact(c: CollaborationCommand): EventDraft {
     throw new Error(`horde: ${existing.id}@${existing.hash.slice(0, 12)} is pinned by ${dependents.join(", ")}; prefer a follow-up finding or artifact, or republish with text= naming the change and whether behaviour is unchanged so dependents can reattest`);
   }
   const changeNote = existing && existing.hash !== retained.hash && p.text?.trim() ? { changeNote: p.text.trim() } : {};
+  const replaces = supersedes?.id ?? existing?.supersedes;
   return { payload: { artifact: { id: existing?.id ?? `A${seq}`, kind, owner: ctx.actor, ...retained,
-    criteria, dependencies, ...changeNote }, ...(dependents.length ? { dependents } : {}) }, parents: evidenceRefs(state, p.refs) };
+    criteria, dependencies, ...changeNote, ...(replaces ? { supersedes: replaces } : {}) }, ...(dependents.length ? { dependents } : {}) }, parents: evidenceRefs(state, p.refs) };
+}
+
+/**
+ * The artifact a new artifact replaces with `supersedes: N` (A#N). Any member may publish the
+ * corrected replacement of another member's artifact, as with findings; requests on the old one
+ * then resolve against the replacement. A republish keeps the link it was first published with.
+ */
+function supersededArtifact(c: CollaborationCommand, existing: ArtifactRecord | undefined): ArtifactRecord | undefined {
+  const { state, params: p } = c;
+  if (p.supersedes === undefined) return undefined;
+  const id = `A${p.supersedes}`;
+  if (existing) throw new Error(`horde: supersedes is set when the replacement is first published; ${existing.id} is already published`);
+  const target = state.artifacts.find((a) => a.id === id);
+  if (!target) throw new Error(`horde: supersedes names ${id}, which is not an artifact in this run`);
+  const successor = artifactSuccessor(state.artifacts, id);
+  if (successor) throw new Error(`horde: ${id} was already superseded by ${successor.id}; supersede ${successor.id} instead`);
+  return target;
 }
 
 function recordReview(c: CollaborationCommand): EventDraft {
