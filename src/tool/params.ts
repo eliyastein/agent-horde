@@ -66,7 +66,7 @@ export const HordeParams = Type.Object({
   to: Type.Optional(Type.String({ description: "Recipient member-N; defaults to target owner." })),
   kind: Type.Optional(StringEnum(["question", "blocker", "review-request", "challenge", "handoff", "decision"] as const)),
   blocking: Type.Optional(Type.Boolean({ description: "Unresolved feedback blocks acceptance (default for challenges/blockers)." })),
-  refs: Type.Optional(Type.Array(Type.String(), { description: "Evidence E# IDs backing this message/review/resolution." })),
+  refs: Type.Optional(Type.Array(Type.String(), { description: "Evidence E# IDs backing this message/review/resolution. A V# or Q# stands for the evidence that review or message recorded." })),
   relation: Type.Optional(StringEnum(["supports", "contradicts", "extends"] as const)),
   verdict: Type.Optional(StringEnum(["supports", "partially-supports", "refutes", "inconclusive"] as const)),
   checked: Type.Optional(Type.String({ description: "Exact assertions checked and method; required for review." })),
