@@ -75,6 +75,11 @@ post-mortem (#209).
   detail. The correction opens a request on the artifact only, and a finding kept a wrong value
   after the document quoting it was corrected (#162).
 
+- A dropped idea carries its reason to the next member (#163). `horde list` shows why an open idea
+  was last dropped, and the receipt of the next `claim` lists every earlier drop in the run with
+  its reason and says to record a standing obstacle once as a fact. Before, the reason went only
+  to the board, and members claimed the idea in turn and diagnosed the same obstacle.
+
 ### Fixed
 
 - A deliverable with objectively wrong citations (an unknown R#, or a V# that reviews another
