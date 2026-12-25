@@ -64,6 +64,11 @@ post-mortem (#209).
   `derived` or `sourced`. Both are still recorded. The member task text defines the two labels
   and `deltaOf` the same way.
 
+- A review that records a `correction` on an artifact now tells the reviewer which findings the
+  artifact depends on, and to put the same correction to any of them that states the corrected
+  detail. The correction opens a request on the artifact only, and a finding kept a wrong value
+  after the document quoting it was corrected (#162).
+
 ### Fixed
 
 - An unvalidated SOLVED proposal made after every other member exited no longer commits at once

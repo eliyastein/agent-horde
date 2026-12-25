@@ -265,6 +265,20 @@ function supersededArtifact(c: CollaborationCommand, existing: ArtifactRecord | 
   return target;
 }
 
+/**
+ * A correction on an artifact opens a request on that artifact only. The findings it depends on
+ * often state the same detail, and one kept a wrong step number after the document that quoted it
+ * was corrected (#162). The tool cannot tell which finding carries the error, so the reviewer,
+ * who can, is told which findings to check.
+ */
+function citedFindingsNote(c: CollaborationCommand, target: string, owner: string): string | undefined {
+  const artifact = c.state.artifacts.find((a) => a.id === target);
+  const findings = [...new Set((artifact?.dependencies ?? []).map((d) => d.target).filter((id) => /^F\d+$/.test(id)))];
+  if (!findings.length) return undefined;
+  return `V${c.seq}: your correction opens a request to ${owner} on ${target} only. ${target} depends on ${findings.join(", ")}: ` +
+    `if ${findings.length === 1 ? "it states" : "one of them states"} the detail you corrected, review that finding with the same correction so its owner amends it too.`;
+}
+
 function recordReview(c: CollaborationCommand): EventDraft {
   const { ctx, state, params: p, seq } = c;
   const target = requireParam(p.target, "target", p.action);
@@ -294,10 +308,12 @@ function recordReview(c: CollaborationCommand): EventDraft {
   const objection = p.verdict === "refutes" ? text : correction ? `Correction requested in V${seq}: ${correction}` : undefined;
   // `unchecked` is graded from its presence, so a disclosure the reviewer calls out-of-claim would still
   // read as limited coverage. The tool cannot tell which field the prose belongs in; say so on the receipt (#207).
-  const outOfClaimNote = hasUncheckedScope(p.unchecked) && declaresOutOfClaim(p.unchecked)
-    ? { note: `V${seq}: your unchecked text says it lies outside the claim or criteria. unchecked is for gaps inside the stated claim and grades this review as limited coverage; disclosures outside it belong in limits, which the acceptance records without limiting the review. If that is what you meant, record the review again with it in limits and unchecked empty or "none" (your latest review of the revision is the one that counts).` }
-    : {};
-  return { payload: { ...(evidenceRecord ? { evidenceRecord } : {}), ...outOfClaimNote, review: { id: `V${seq}`, actor: ctx.actor, target, revision: info.revision,
+  const outOfClaim = hasUncheckedScope(p.unchecked) && declaresOutOfClaim(p.unchecked)
+    ? `V${seq}: your unchecked text says it lies outside the claim or criteria. unchecked is for gaps inside the stated claim and grades this review as limited coverage; disclosures outside it belong in limits, which the acceptance records without limiting the review. If that is what you meant, record the review again with it in limits and unchecked empty or "none" (your latest review of the revision is the one that counts).`
+    : undefined;
+  const notes = [outOfClaim, correction ? citedFindingsNote(c, target, info.owner) : undefined].filter(Boolean);
+  const receiptNote = notes.length ? { note: notes.join("\n") } : {};
+  return { payload: { ...(evidenceRecord ? { evidenceRecord } : {}), ...receiptNote, review: { id: `V${seq}`, actor: ctx.actor, target, revision: info.revision,
     verdict: p.verdict, support: p.support, checked, unchecked: p.unchecked, ...(limits ? { limits } : {}),
     ...(correction ? { correction } : {}), text, evidence: refs },
     ...completeAssignedReview(c, target, `V${seq}`, text, refs),
