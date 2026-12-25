@@ -324,7 +324,11 @@ from the same actor as an idempotent retry. The parent appends its own lifecycle
 - **Ownership.** A member cannot claim an idea another member holds, finish an idea it has not
   claimed, post a plan before claiming, file a finding without a claimed idea, or spawn a nested
   horde. `claim` refuses a near-identical claim with the holder's id and warns on a similar one.
-  `deltaOf` and `supersedes` attach to the reporter's idea without claiming it.
+  `deltaOf` and `supersedes` attach to the reporter's idea without claiming it. A delta that
+  shares no host, path, id or claim-line word with the finding it extends is recorded with a
+  receipt note, since the report folds a delta into its parent. So is a finding filed
+  `support=tested` or `reproduced` whose text says the work was offline, a source reading, or
+  not re-run: both labels mean the author executed the claim in this run.
 - **Resources.** The first `resource` claim owns the name; later claims return the owner and
   record a reuser. `cleanup` runs at finalize for external runtime objects only; commands that
   delete files or touch this run's tree are refused. Only the owning run and member may update a
@@ -521,7 +525,11 @@ mixed-concern clusters, unknown R# citations, and cited paths that do not exist 
 and templates with a date or placeholder slot, such as `logs/gate-YYYY-MM-DD.jsonl` or
 `out/<id>.json`, are not checked). DELIVERABLE.md is also warned when it cites an artifact
 ACCEPTANCE.md does not accept without saying so in the citing paragraph, or cites a V# for an
-F# or A# whose current revision that review did not check. COLLABORATION.md marks each review
+F# or A# whose current revision that review did not check. A deliverable that cites an unknown
+R#, or a V# of another target or an earlier revision, goes back to the synthesis member once with
+those citations named (`deliverable-corrected` in events.jsonl). Any still wrong after that are
+struck and listed under "Citation errors (removed)": one that stood alone goes with its
+punctuation, and one that is part of a sentence leaves `[citation removed]`. COLLABORATION.md marks each review
 of a revision its target has since left as `EARLIER REVISION`. A killed
 member's summary is reconstructed from its last board post. The message injected into the parent
 carries a one-line diagnosis and, when generated, the post-mortem text.

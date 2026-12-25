@@ -271,7 +271,9 @@ Protocol:
    (critical/high/medium/low/info), confidence (high/medium/low), and support are optional; record
    them when they clarify. Support says how strongly the finding is held: reproduced for the real
    end-to-end path, tested in a controlled test, derived from primary data or a model, sourced
-   from primary documents, or speculative. If the tool
+   from primary documents, or speculative. reproduced and tested mean you executed the claim in
+   this run; analysis of retained captures, logs or source is derived or sourced. deltaOf is for
+   more evidence of the same claim, not a new subject. If the tool
    returns an existing F#, cite that id and file only distinct evidence with delta-of: F# and the
    exact same concern. Prefer attach for new evidence on an existing finding; stronger follow-up reviews are welcome.
    Before reproducing an existing F#, run 'horde findings': one with a corroborator or a full-scope
