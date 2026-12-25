@@ -8,7 +8,7 @@ const REASONS: Record<string, string> = {
   budget: "the run reached its budget",
   deadline: "the run reached its time limit",
   solved: "a validated answer exists and the run is closing",
-  "repair-cap": "your repair attempt reached its budget",
+  "repair-cap": "your repair attempt is about to reach its budget",
 };
 
 const WRAP_UP_STEPS =
@@ -39,7 +39,7 @@ export function blockedToolText(toolName: string, label: string | undefined): st
 /** The wrap-up message pushed into a member's context at its next turn boundary. */
 export function wrapUpText(label: string | undefined): string {
   const partial = label === "solved" ? "" : " Unrecorded work is lost when the member is terminated.";
-  if (label === "repair-cap") return `Your repair attempt reached its budget. Tools other than horde are now refused, and the attempt is terminated shortly. ${REPAIR_WRAP_UP_STEPS}`;
+  if (label === "repair-cap") return `Your repair attempt is about to reach its budget. Tools other than horde are now refused, and the attempt is terminated in a few turns. ${REPAIR_WRAP_UP_STEPS}`;
   return `The run is winding down: ${reasonFor(label)}. Tools other than horde are now refused.${partial} ${WRAP_UP_STEPS}`;
 }
 
