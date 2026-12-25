@@ -79,6 +79,10 @@ post-mortem (#209).
   and the evidence it was answered with, as a cited V# resolves to its review's evidence. A Q#
   with no recorded evidence is refused with what to do instead. Before, any Q# in `refs` was
   rejected (#151, citation symmetry).
+- A dropped idea carries its reason to the next member (#163). `horde list` shows why an open idea
+  was last dropped, and the receipt of the next `claim` lists every earlier drop in the run with
+  its reason and says to record a standing obstacle once as a fact. Before, the reason went only
+  to the board, and members claimed the idea in turn and diagnosed the same obstacle.
 
 ### Fixed
 
