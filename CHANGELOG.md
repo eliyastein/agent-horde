@@ -33,6 +33,11 @@ post-mortem (#209).
 
 ### Fixed
 
+- An unvalidated SOLVED proposal made after every other member exited no longer commits at once
+  when another member could validate it. Committing stopped the run, which skipped the repair
+  phase, so the parent never asked a validator and the answer ended `solved-unvalidated`. The
+  proposal now stays pending until discovery ends, and the repair phase asks the member whose
+  confirmation covers the most of it (#189).
 - Members and the post-mortem and deliverable helpers are started with the parent pi's own
   extension flags (`-ne`/`--no-extensions` and each `-e`/`--extension` value: a local path made
   absolute as pi resolves it, a package source such as `npm:` or `git:` unchanged). They
