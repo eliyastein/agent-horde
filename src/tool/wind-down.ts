@@ -8,12 +8,21 @@ const REASONS: Record<string, string> = {
   budget: "the run reached its budget",
   deadline: "the run reached its time limit",
   solved: "a validated answer exists and the run is closing",
+  "repair-cap": "your repair attempt reached its budget",
 };
 
 const WRAP_UP_STEPS =
   "Use only the horde tool now: file what you found and have not recorded yet (finding, fact), " +
   "mark each idea you hold done, rule-out or drop with a note on what remains, then give a " +
   "one-sentence summary and stop.";
+
+const REPAIR_WRAP_UP_STEPS =
+  "Use only the horde tool now: respond to each request you worked on with the current revision, " +
+  "or with what remains undone, then give a one-sentence summary and stop.";
+
+function stepsFor(label: string | undefined): string {
+  return label === "repair-cap" ? REPAIR_WRAP_UP_STEPS : WRAP_UP_STEPS;
+}
 
 function reasonFor(label: string | undefined): string {
   return REASONS[label ?? ""] ?? REASONS["stop-clean"] ?? "";
@@ -23,13 +32,14 @@ function reasonFor(label: string | undefined): string {
 export function blockedToolText(toolName: string, label: string | undefined): string {
   return (
     `The run is winding down (${reasonFor(label)}), so this ${toolName} call was not executed and ` +
-    `the members are terminated when the grace period ends. ${WRAP_UP_STEPS}`
+    `the members are terminated when the grace period ends. ${stepsFor(label)}`
   );
 }
 
 /** The wrap-up message pushed into a member's context at its next turn boundary. */
 export function wrapUpText(label: string | undefined): string {
   const partial = label === "solved" ? "" : " Unrecorded work is lost when the member is terminated.";
+  if (label === "repair-cap") return `Your repair attempt reached its budget. Tools other than horde are now refused, and the attempt is terminated shortly. ${REPAIR_WRAP_UP_STEPS}`;
   return `The run is winding down: ${reasonFor(label)}. Tools other than horde are now refused.${partial} ${WRAP_UP_STEPS}`;
 }
 

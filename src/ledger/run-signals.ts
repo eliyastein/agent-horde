@@ -15,6 +15,9 @@ interface CleanStopRequest {
   label?: string | undefined;
 }
 
+/** The label of the stop a repair attempt gets when it reaches its allowance. */
+export const REPAIR_CAP_LABEL = "repair-cap";
+
 function cleanStopPath(runDir: string): string {
   return path.join(runDir, ".stop-clean");
 }

@@ -93,6 +93,14 @@ assert.match(solved, /a validated answer exists/);
 assert.doesNotMatch(solved, /Unrecorded work is lost/);
 stop([], "deadline");
 assert.match(hooks("member-1").get("tool_call")(bash).reason, /the run reached its time limit/);
+// A repair attempt near its cap is told what a repair owes: a response, not idea bookkeeping (#173).
+stop(["member-1"], signals.REPAIR_CAP_LABEL);
+const capped = hooks("member-1").get("turn_end")(boundary).entries[0].content;
+assert.match(capped, /^Your repair attempt reached its budget\. Tools other than horde are now refused/);
+assert.match(capped, /respond to each request you worked on with the current revision, or with what remains undone/);
+assert.doesNotMatch(capped, /mark each idea you hold/);
+assert.match(hooks("member-1").get("tool_call")(bash).reason, /your repair attempt reached its budget.*respond to each request you worked on/);
+assert.equal(hooks("member-2").get("turn_end")(boundary), undefined, "only the capped member is told");
 signals.writeCleanStop(runDir, { runId, members: [], at: "" });
 assert.match(hooks("member-1").get("tool_call")(bash).reason, /the user asked the run to stop/);
 
