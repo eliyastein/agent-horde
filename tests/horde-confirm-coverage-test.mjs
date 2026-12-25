@@ -20,6 +20,8 @@ const signals = await jiti.import("../src/ledger/run-signals.ts");
 const events = await jiti.import("../src/ledger/events.ts");
 const metrics = await jiti.import("../src/ledger/event-metrics.ts");
 const actions = await jiti.import("../src/tool/actions.ts");
+const solved = await jiti.import("../src/run/solved.ts");
+const { newMemberState } = await jiti.import("../src/member.ts");
 
 fs.mkdirSync(".tmp", { recursive: true });
 const cwd = fs.mkdtempSync(path.resolve(".tmp/horde-confirm-coverage-"));
@@ -172,4 +174,66 @@ const answerStatus = (runDir) => /^Status: (.*)$/m.exec(fs.readFileSync(path.joi
 }
 
 fs.rmSync(cwd, { recursive: true, force: true });
+
+// ---- D. with nobody else running, an answer another member can validate is not committed ----------
+// Committing stops the run, and a stopped run gets no repair phase, so the validation request in C
+// could never be sent: the answer committed unvalidated the moment it was proposed.
+{
+  // Finalize in A archived the shared ledgers; the solved action reads IDEAS.md.
+  files.initHordeDir(cwd);
+  const runId = "20261222-090004";
+  const runDir = await makeRun(runId);
+  const a = await file(runId, "member-1", "The beacon posts to port 8443\nseen in the capture");
+  const b = await file(runId, "member-2", "The beacon carries the device id\ndecoded from the body");
+  await act(runId, "member-1", { action: "solved", text: `The beacon posts the device id to port 8443 (F${a.id}, F${b.id})` });
+  const members = [1, 2, 3].map((n) => newMemberState(n));
+  members[0].status = "running";
+  members[1].status = "done";
+  members[2].status = "done";
+  const run = {
+    id: runId, hordeDir, runDir, prompt: "p", count: 3, cwd, members, startIdeaId: 0, startClosedIdeaIds: [], startFactId: 0,
+    startedAt: Date.now(), stopped: false, cleanStopNames: [], controller: new AbortController(), controllers: new Map(), procs: new Map(), resets: [],
+  };
+  const notes = [];
+  const ctx = { ui: { notify: (text) => notes.push(text) }, hasUI: false };
+  solved.checkSolved(run, ctx);
+  assert.equal(run.solvedCommitted, false, "the unvalidated answer is left pending for the repair phase");
+  assert.equal(run.stopped, false, "and the run is not stopped, so the repair phase runs");
+  const boardText = () => fs.readFileSync(path.join(hordeDir, "BOARD.md"), "utf8");
+  const settle = () => new Promise((resolve) => setTimeout(resolve, 50));
+  await settle();
+  // member-3 wrote neither cited finding, so its confirmation alone validates the answer.
+  assert.match(boardText(), /SOLVED proposal by member-1 is not validated and no other member is running; once discovery ends, member-3 is asked to confirm or contest it/);
+  solved.checkSolved(run, ctx);
+  await settle();
+  assert.equal(boardText().match(/once discovery ends, member-3 is asked/g).length, 1, "the notice is posted once");
+
+  // With repair rounds disabled nothing would ask, so the answer commits unvalidated as before.
+  process.env.PI_HORDE_REPAIR_ROUNDS = "0";
+  try {
+    solved.checkSolved(run, ctx);
+  } finally {
+    delete process.env.PI_HORDE_REPAIR_ROUNDS;
+  }
+  assert.equal(run.solvedCommitted, true);
+  assert.equal(run.solvedValidatedBy, undefined);
+}
+
+// ---- E. an answer nobody else could validate commits at once ------------------------------------
+{
+  const runId = "20261222-090005";
+  const runDir = await makeRun(runId);
+  const a = await file(runId, "member-2", "The beacon posts to port 8443\nseen in the capture");
+  await act(runId, "member-1", { action: "solved", text: `The beacon posts to port 8443 (F${a.id})` });
+  const members = [1, 2].map((n) => newMemberState(n));
+  members[0].status = "running";
+  members[1].status = "done";
+  const run = {
+    id: runId, hordeDir, runDir, prompt: "p", count: 2, cwd, members, startIdeaId: 0, startClosedIdeaIds: [], startFactId: 0,
+    startedAt: Date.now(), stopped: false, cleanStopNames: [], controller: new AbortController(), controllers: new Map(), procs: new Map(), resets: [],
+  };
+  solved.checkSolved(run, { ui: { notify: () => {} }, hasUI: false });
+  assert.equal(run.solvedCommitted, true, "member-2 wrote the only cited finding, so there is nobody to wait for");
+}
+
 console.log("PASS: confirm-solved validates once confirmations cover every cited item (#189)");

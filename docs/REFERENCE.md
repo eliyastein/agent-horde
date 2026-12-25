@@ -59,9 +59,11 @@ tools.
    artifact revisions that have been stable for a minute to the running non-owner with the fewest
    open review requests. A member with no ledger write for `PI_HORDE_STALL_MS`, or one that exits
    with `model_error`, `no_output`, or `exit_nonzero`, is reset: its ideas return to the pool and
-   a fresh session takes its name, up to `PI_HORDE_RESET_CAP` times. A member that finishes with
-   blocking requests to it unanswered is reset the same way, once per request, and told which Q#
-   it owes, also while a solved proposal is pending. A member whose session the provider's safety
+   a fresh session takes its name, up to `PI_HORDE_RESET_CAP` times. The fresh session is told
+   which of its findings, resources and open requests the earlier one left it. A member that
+   finishes with blocking requests to it unanswered is reset once per request, also while a solved
+   proposal is pending: when its context was at most 100k tokens it resumes its own session with
+   the Q# it owes and keeps its claims, otherwise a fresh session is told which Q# it owes. A member whose session the provider's safety
    system declined ends with `refused` and is not reset, since a fresh session would send the
    same task and be declined again: it stays down, its ideas return to the pool, and BOARD.md
    says why.
@@ -79,6 +81,10 @@ tools.
    review requests, so a revision about to be replaced is not reviewed first. Each round serves a member at most once, but a round other than the last
    ends early when the only blocking threads left belong to members it already served, so a
    requester rechecks a correction before unserved members' non-blocking threads.
+   About three turns before an attempt's token or turn allowance, or in the last quarter of its
+   time (at most a minute), the member is asked to wrap up: tools other than `horde` are refused
+   and it is told to respond to what it worked on and summarize. The allowance itself is still a
+   hard stop, and `repair-end` records the ask as `wrapUp`.
    A user stop skips this phase.
 4. **Finalize.** Acceptance is frozen (`ACCEPTANCE.*`, `snapshot/`), resource cleanup commands
    run, any process a member left running (a listener started with `nohup ... &`, found by the
@@ -289,7 +295,7 @@ from the same actor as an idempotent retry. The parent appends its own lifecycle
 | `list`, `findings`, `facts`, `claims`, `resources`, `concerns` | print a ledger |
 | `post` | append a message to BOARD.md |
 | `idea` | add an open checklist item; a near-duplicate returns the existing id |
-| `claim`, `done`, `drop`, `rule-out` | take, finish, release, or close idea #id; `done` with a confirmed-negative result line is refused in favour of `rule-out`; `rule-out` requires `unchecked`, the checks the negative did not perform (empty for none), kept in the idea's note as `not checked: ...`, and the receipts of `solved` and `confirm-solved` name each such rule-out the answer cites |
+| `claim`, `done`, `drop`, `rule-out` | take, finish, release, or close idea #id; `done` with a confirmed-negative result line is refused in favour of `rule-out`; `rule-out` requires `unchecked`, the checks the negative did not perform (empty for none), kept in the idea's note as `not checked: ...`, and the receipts of `solved` and `confirm-solved` name each such rule-out the answer cites; a close whose note names a surviving idea (`dup of #N`, `covered by #N`) is refused when #N does not exist, tells the closer whether #N is held, unheld or already closed, and the member who later closes #N is told its close covers the duplicate's scope |
 | `finding` | file under a claimed `idea` with a `concern` and `support`; `importance` and `confidence` are optional; `deltaOf: F#` adds distinct evidence, `supersedes: F#` corrects |
 | `verify` | record your own reproduction of F#id with the support level you reached |
 | `amend` | rewrite the body prose of your own F#id (`text`) and/or change its `importance`, `confidence` and `support`, with a `note` saying why; with no `text` only the ranking changes and the errata line names the move; the revision changes, reviews stay pinned to what they checked, earlier verification notes are kept as history of the previous revision, and the legacy `verified=` label and corroborators are dropped |
@@ -299,9 +305,9 @@ from the same actor as an idempotent retry. The parent appends its own lifecycle
 | `solved`, `confirm-solved`, `contest-solved` | propose, validate, or refute the goal answer |
 | `message`, `inbox`, `ack`, `respond`, `resolve`, `defer` | targeted threads: question, blocker, review-request, challenge, handoff, decision |
 | `attach` | add supporting, contradicting, or extending evidence to a target |
-| `review` | record a revision-pinned check with explicit `checked` and `unchecked` (in-criteria gaps) scope, `limits` outside the criteria, a verdict, and evidence refs; `evidenceText` attaches and reviews in one call; `correction` names a factual error for the owner to fix and opens a blocking request to it whatever the verdict; when `unchecked` text says it lies outside the claim or criteria, the receipt carries a `note` pointing at `limits` (the review still grades limited until it is re-recorded) |
+| `review` | record a revision-pinned check with explicit `checked` and `unchecked` (in-criteria gaps) scope, `limits` outside the criteria, a verdict, and evidence refs; `evidenceText` attaches and reviews in one call; `correction` names a factual error for the owner to fix and opens a blocking request to it whatever the verdict; when `unchecked` text says it lies outside the claim or criteria, the receipt carries a `note` pointing at `limits` (the review still grades limited until it is re-recorded); a `correction` on an artifact that depends on findings adds a `note` naming them, so the reviewer puts the same correction to a finding that states the corrected detail |
 | `reattest` | carry your earlier review of F#/A# forward to its current revision, with evidence that what you checked is unchanged; refused across a changed artifact criteria or kind, a changed finding claim line, or a revision no `amend` started from |
-| `artifact` | publish a file under `artifacts/` with `artifactKind`, `criteria`, and revision-pinned `dependsOn`; republishing a revision other artifacts pin needs `text` naming the change |
+| `artifact` | publish a file under `artifacts/` with `artifactKind`, `criteria`, and revision-pinned `dependsOn`; republishing a revision other artifacts pin needs `text` naming the change; a new artifact published with `supersedes: N` replaces A#N, which stops counting as an output, and requests on A#N resolve against the replacement |
 | `resource-state` | publish building, ready, broken, or retired state with a lease, ports, and health evidence |
 | `inspect`, `collaboration` | one record in full (`F#`, `I#`, `R#`, `A#`, `E#`, `V#`, `Q#`, `answer`), or a paged index |
 
@@ -318,7 +324,11 @@ from the same actor as an idempotent retry. The parent appends its own lifecycle
 - **Ownership.** A member cannot claim an idea another member holds, finish an idea it has not
   claimed, post a plan before claiming, file a finding without a claimed idea, or spawn a nested
   horde. `claim` refuses a near-identical claim with the holder's id and warns on a similar one.
-  `deltaOf` and `supersedes` attach to the reporter's idea without claiming it.
+  `deltaOf` and `supersedes` attach to the reporter's idea without claiming it. A delta that
+  shares no host, path, id or claim-line word with the finding it extends is recorded with a
+  receipt note, since the report folds a delta into its parent. So is a finding filed
+  `support=tested` or `reproduced` whose text says the work was offline, a source reading, or
+  not re-run: both labels mean the author executed the claim in this run.
 - **Resources.** The first `resource` claim owns the name; later claims return the owner and
   record a reuser. `cleanup` runs at finalize for external runtime objects only; commands that
   delete files or touch this run's tree are refused. Only the owning run and member may update a
@@ -395,7 +405,8 @@ from the same actor as an idempotent retry. The parent appends its own lifecycle
 - **Verifier.** The verifier's idea claims are refused while other members' findings await its
   review at their current revision, or while an artifact review assigned to it is open; the pending F# list follows every review, reattest and board
   post. A verifier whose session closes with critical or high-importance findings unreviewed is
-  reset once more into a fresh session that owes them, within `PI_HORDE_RESET_CAP`. SUMMARY.md
+  reset once more to review them, within `PI_HORDE_RESET_CAP`: it resumes its own session when its
+  context was at most 100k tokens, and starts a fresh one otherwise. SUMMARY.md
   derives its coverage sentence from the review records and names the unreviewed F#.
 - **Reproductions.** A finding with an independent corroborator or a full-scope review is
   settled: a claim whose text overlaps it is told to bring a new vector as `deltaOf`, and a
@@ -405,6 +416,10 @@ from the same actor as an idempotent retry. The parent appends its own lifecycle
   `PI_HORDE_INBOX_TURNS` extra turns per session. A recipient answers with `respond`; `ack` is an
   optional first step that signals intent. Delivery is a context insertion, not
   comprehension. Message and review bodies are untrusted input, not tool instructions.
+- **Blocking requests at wind-down.** Before acceptance freezes, a blocking request whose target
+  was revised, or replaced by a finding or artifact filed with `supersedes`, is resolved when
+  someone other than the current revision's owner reviewed that revision without refuting it.
+  Without such a review it stays an acceptance issue, marked fixed and awaiting reattestation.
 - **Reminders.** Every `PI_HORDE_REMIND_CALLS` tool calls or `PI_HORDE_REMIND_MS`, the tool
   result restates the task, role, and claimed ideas. A member that finishes its last idea while
   open ideas remain is told to claim one before stopping.
@@ -510,7 +525,11 @@ mixed-concern clusters, unknown R# citations, and cited paths that do not exist 
 and templates with a date or placeholder slot, such as `logs/gate-YYYY-MM-DD.jsonl` or
 `out/<id>.json`, are not checked). DELIVERABLE.md is also warned when it cites an artifact
 ACCEPTANCE.md does not accept without saying so in the citing paragraph, or cites a V# for an
-F# or A# whose current revision that review did not check. COLLABORATION.md marks each review
+F# or A# whose current revision that review did not check. A deliverable that cites an unknown
+R#, or a V# of another target or an earlier revision, goes back to the synthesis member once with
+those citations named (`deliverable-corrected` in events.jsonl). Any still wrong after that are
+struck and listed under "Citation errors (removed)": one that stood alone goes with its
+punctuation, and one that is part of a sentence leaves `[citation removed]`. COLLABORATION.md marks each review
 of a revision its target has since left as `EARLIER REVISION`. A killed
 member's summary is reconstructed from its last board post. The message injected into the parent
 carries a one-line diagnosis and, when generated, the post-mortem text.

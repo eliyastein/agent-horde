@@ -5,6 +5,7 @@ import { earlierRunOfFinding, findingRevision, listFindingsForRun } from "../led
 import { listIdeas } from "../ledger/ideas.js";
 import { listResources } from "../ledger/resources.js";
 import { readSolvedState } from "../ledger/run-signals.js";
+import { artifactSuccessor, collaborationState } from "../ledger/collaboration.js";
 import type { CollaborationState } from "../ledger/collaboration.js";
 import type { EventContext } from "../ledger/events.js";
 
@@ -12,18 +13,30 @@ export function hashText(text: string | Buffer): string {
   return createHash("sha256").update(text).digest("hex");
 }
 
+type RunFindingList = ReturnType<typeof listFindingsForRun>;
+
+/**
+ * The target a correction chain ends at: a finding filed with `supersedes: F#`, or an artifact
+ * published with `supersedes: A#`, replaces the one it names. Reviews do not transfer.
+ */
+export function successorTarget(state: CollaborationState, findings: RunFindingList, target: string): string {
+  const seen = new Set<string>();
+  for (;;) {
+    if (seen.has(target)) throw new Error("horde: cyclic supersession");
+    seen.add(target);
+    const finding = /^F\d+$/.test(target) ? findings.find((f) => `F${f.id}` === target) : undefined;
+    const next = finding?.supersededBy !== undefined ? `F${finding.supersededBy}` : /^A\d+$/.test(target) ? artifactSuccessor(state.artifacts, target)?.id : undefined;
+    if (next === undefined) return target;
+    target = next;
+  }
+}
+
 /** Follow explicit correction links without transferring reviews to the replacement. */
 export function currentTarget(ctx: EventContext, target: string): string {
-  const findings = listFindingsForRun(ctx.hordeDir, ctx.runId);
-  const seen = new Set<string>();
-  while (/^F\d+$/.test(target)) {
-    if (seen.has(target)) throw new Error("horde: cyclic finding supersession");
-    seen.add(target);
-    const finding = findings.find((f) => `F${f.id}` === target);
-    if (finding?.supersededBy === undefined) break;
-    target = `F${finding.supersededBy}`;
-  }
-  return target;
+  if (!/^[FA]\d+$/.test(target)) return target;
+  const state = target.startsWith("A") ? collaborationState(ctx.hordeDir, ctx.runId) : undefined;
+  const empty: CollaborationState = { seq: 0, messages: [], operatorMessages: [], evidence: [], artifacts: [], reviews: [], resources: [] };
+  return successorTarget(state ?? empty, listFindingsForRun(ctx.hordeDir, ctx.runId), target);
 }
 
 export function targetInfo(ctx: EventContext, state: CollaborationState, target: string): { owner: string; revision: string } {
@@ -33,6 +46,8 @@ export function targetInfo(ctx: EventContext, state: CollaborationState, target:
   }
   if (/^A\d+$/.test(target)) {
     const a = state.artifacts.find((entry) => entry.id === target);
+    const successor = a && artifactSuccessor(state.artifacts, a.id);
+    if (successor) throw new Error(`horde: ${target} was superseded by ${successor.id}`);
     if (a) return { owner: a.owner, revision: a.hash };
   }
   if (/^F\d+$/.test(target)) {

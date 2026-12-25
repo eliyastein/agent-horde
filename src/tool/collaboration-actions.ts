@@ -3,7 +3,7 @@ import * as path from "node:path";
 import { dataNonce, frameData } from "../envelope.js";
 import { listFindingsForRun } from "../ledger/findings.js";
 import { requireParam, requireText } from "../ledger/files.js";
-import { collaborationState, declaresOutOfClaim, hasUncheckedScope, openMessages, projectCollaboration } from "../ledger/collaboration.js";
+import { artifactSuccessor, collaborationState, declaresOutOfClaim, hasUncheckedScope, openMessages, projectCollaboration } from "../ledger/collaboration.js";
 import type { ArtifactRecord, CollaborationState, PeerMessage } from "../ledger/collaboration.js";
 import { readEvents, transactEvent } from "../ledger/events.js";
 import type { EventContext, EventDraft } from "../ledger/events.js";
@@ -219,12 +219,17 @@ function publishArtifact(c: CollaborationCommand): EventDraft {
   if (p.target && !existing) throw new Error("horde: unknown artifact A#");
   if (existing && existing.owner !== ctx.actor) throw new Error("horde: only the artifact owner may publish its revision; request a repair");
   if (existing && p.revision !== existing.hash) throw new Error("horde: publish requires the previous revision hash");
+  const successor = existing && artifactSuccessor(state.artifacts, existing.id);
+  if (successor) throw new Error(`horde: ${existing.id} was superseded by ${successor.id}; publish a revision of ${successor.id} instead`);
+  const supersedes = supersededArtifact(c, existing);
   const retained = retainArtifact(ctx, requireParam(p.artifactPath, "artifactPath", p.action));
   const kind = p.artifactKind ?? existing?.kind ?? "runnable";
   if (existing && kind !== (existing.kind ?? "runnable")) throw new Error("horde: artifact kind is immutable; publish a distinct artifact for a different acceptance contract");
+  if (supersedes && kind !== (supersedes.kind ?? "runnable")) throw new Error(`horde: ${supersedes.id} is a ${supersedes.kind ?? "runnable"} artifact; its replacement must be the same kind`);
   if (kind === "document" && !/\.(?:md|markdown|txt|rst|adoc|pdf)$/i.test(retained.path)) {
     throw new Error("horde: document artifacts require a document extension (.md, .txt, .rst, .adoc, .pdf); executable outputs require artifactKind=runnable");
   }
+  if (supersedes && supersedes.hash === retained.hash) throw new Error(`horde: ${retained.path} is byte-identical to ${supersedes.id}; a replacement must change the file`);
   const criteria = requireParam(p.criteria, "criteria", p.action);
   const dependencies = (p.dependsOn ?? []).map((target) => ({ target, revision: targetInfo(ctx, state, target).revision }));
   if (dependencies.some((d) => d.target === p.target)) throw new Error("horde: artifact cannot depend on itself");
@@ -238,8 +243,40 @@ function publishArtifact(c: CollaborationCommand): EventDraft {
     throw new Error(`horde: ${existing.id}@${existing.hash.slice(0, 12)} is pinned by ${dependents.join(", ")}; prefer a follow-up finding or artifact, or republish with text= naming the change and whether behaviour is unchanged so dependents can reattest`);
   }
   const changeNote = existing && existing.hash !== retained.hash && p.text?.trim() ? { changeNote: p.text.trim() } : {};
+  const replaces = supersedes?.id ?? existing?.supersedes;
   return { payload: { artifact: { id: existing?.id ?? `A${seq}`, kind, owner: ctx.actor, ...retained,
-    criteria, dependencies, ...changeNote }, ...(dependents.length ? { dependents } : {}) }, parents: evidenceRefs(state, p.refs) };
+    criteria, dependencies, ...changeNote, ...(replaces ? { supersedes: replaces } : {}) }, ...(dependents.length ? { dependents } : {}) }, parents: evidenceRefs(state, p.refs) };
+}
+
+/**
+ * The artifact a new artifact replaces with `supersedes: N` (A#N). Any member may publish the
+ * corrected replacement of another member's artifact, as with findings; requests on the old one
+ * then resolve against the replacement. A republish keeps the link it was first published with.
+ */
+function supersededArtifact(c: CollaborationCommand, existing: ArtifactRecord | undefined): ArtifactRecord | undefined {
+  const { state, params: p } = c;
+  if (p.supersedes === undefined) return undefined;
+  const id = `A${p.supersedes}`;
+  if (existing) throw new Error(`horde: supersedes is set when the replacement is first published; ${existing.id} is already published`);
+  const target = state.artifacts.find((a) => a.id === id);
+  if (!target) throw new Error(`horde: supersedes names ${id}, which is not an artifact in this run`);
+  const successor = artifactSuccessor(state.artifacts, id);
+  if (successor) throw new Error(`horde: ${id} was already superseded by ${successor.id}; supersede ${successor.id} instead`);
+  return target;
+}
+
+/**
+ * A correction on an artifact opens a request on that artifact only. The findings it depends on
+ * often state the same detail, and one kept a wrong step number after the document that quoted it
+ * was corrected (#162). The tool cannot tell which finding carries the error, so the reviewer,
+ * who can, is told which findings to check.
+ */
+function citedFindingsNote(c: CollaborationCommand, target: string, owner: string): string | undefined {
+  const artifact = c.state.artifacts.find((a) => a.id === target);
+  const findings = [...new Set((artifact?.dependencies ?? []).map((d) => d.target).filter((id) => /^F\d+$/.test(id)))];
+  if (!findings.length) return undefined;
+  return `V${c.seq}: your correction opens a request to ${owner} on ${target} only. ${target} depends on ${findings.join(", ")}: ` +
+    `if ${findings.length === 1 ? "it states" : "one of them states"} the detail you corrected, review that finding with the same correction so its owner amends it too.`;
 }
 
 function recordReview(c: CollaborationCommand): EventDraft {
@@ -271,10 +308,12 @@ function recordReview(c: CollaborationCommand): EventDraft {
   const objection = p.verdict === "refutes" ? text : correction ? `Correction requested in V${seq}: ${correction}` : undefined;
   // `unchecked` is graded from its presence, so a disclosure the reviewer calls out-of-claim would still
   // read as limited coverage. The tool cannot tell which field the prose belongs in; say so on the receipt (#207).
-  const outOfClaimNote = hasUncheckedScope(p.unchecked) && declaresOutOfClaim(p.unchecked)
-    ? { note: `V${seq}: your unchecked text says it lies outside the claim or criteria. unchecked is for gaps inside the stated claim and grades this review as limited coverage; disclosures outside it belong in limits, which the acceptance records without limiting the review. If that is what you meant, record the review again with it in limits and unchecked empty or "none" (your latest review of the revision is the one that counts).` }
-    : {};
-  return { payload: { ...(evidenceRecord ? { evidenceRecord } : {}), ...outOfClaimNote, review: { id: `V${seq}`, actor: ctx.actor, target, revision: info.revision,
+  const outOfClaim = hasUncheckedScope(p.unchecked) && declaresOutOfClaim(p.unchecked)
+    ? `V${seq}: your unchecked text says it lies outside the claim or criteria. unchecked is for gaps inside the stated claim and grades this review as limited coverage; disclosures outside it belong in limits, which the acceptance records without limiting the review. If that is what you meant, record the review again with it in limits and unchecked empty or "none" (your latest review of the revision is the one that counts).`
+    : undefined;
+  const notes = [outOfClaim, correction ? citedFindingsNote(c, target, info.owner) : undefined].filter(Boolean);
+  const receiptNote = notes.length ? { note: notes.join("\n") } : {};
+  return { payload: { ...(evidenceRecord ? { evidenceRecord } : {}), ...receiptNote, review: { id: `V${seq}`, actor: ctx.actor, target, revision: info.revision,
     verdict: p.verdict, support: p.support, checked, unchecked: p.unchecked, ...(limits ? { limits } : {}),
     ...(correction ? { correction } : {}), text, evidence: refs },
     ...completeAssignedReview(c, target, `V${seq}`, text, refs),

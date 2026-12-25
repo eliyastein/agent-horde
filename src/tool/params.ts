@@ -155,7 +155,7 @@ export const HordeParams = Type.Object({
     }),
   ),
   supersedes: Type.Optional(
-    Type.Integer({ description: "For a finding: F# this finding corrects or overturns. For a fact: T# this corrected fact withdraws as a false or outdated dead end (it bypasses dedup and marks T# no longer current ground)." }),
+    Type.Integer({ description: "For a finding: F# this finding corrects or overturns. For an artifact: A# number a new artifact replaces as its corrected version. For a fact: T# this corrected fact withdraws as a false or outdated dead end (it bypasses dedup and marks T# no longer current ground)." }),
   ),
   retracts: Type.Optional(
     Type.Integer({ description: "For a fact: T# to withdraw as a false or unfounded dead end with no replacement. Marks T# no longer current ground without filing a new fact." }),

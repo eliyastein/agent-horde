@@ -157,6 +157,8 @@ Collaboration loop:
   Ask a peer to review A# before settling. Once other artifacts pin your A# (a spec they build against),
   its revision is a frozen contract: route clarifications to a follow-up, and republish only with text=
   naming the change and whether behaviour is unchanged, so dependents can reattest instead of re-reviewing.
+  To replace another member's A# with a corrected version, publish a new artifact with supersedes: N (A#N);
+  requests on the old A# then resolve against yours, and the old one stops counting as an output.
 - Review with target=F#/A#, revision=current-hash, checked=assertions-and-method, unchecked=in-criteria-gaps,
   limits=out-of-criteria-disclosures, verdict=supports|partially-supports|refutes|inconclusive,
   support=tested|reproduced|derived|sourced, refs=[E#], text=observations. Judge unchecked against the
@@ -269,7 +271,9 @@ Protocol:
    (critical/high/medium/low/info), confidence (high/medium/low), and support are optional; record
    them when they clarify. Support says how strongly the finding is held: reproduced for the real
    end-to-end path, tested in a controlled test, derived from primary data or a model, sourced
-   from primary documents, or speculative. If the tool
+   from primary documents, or speculative. reproduced and tested mean you executed the claim in
+   this run; analysis of retained captures, logs or source is derived or sourced. deltaOf is for
+   more evidence of the same claim, not a new subject. If the tool
    returns an existing F#, cite that id and file only distinct evidence with delta-of: F# and the
    exact same concern. Prefer attach for new evidence on an existing finding; stronger follow-up reviews are welcome.
    Before reproducing an existing F#, run 'horde findings': one with a corroborator or a full-scope
@@ -335,7 +339,7 @@ export function contextCapLine(contextCap: number | undefined): string {
 function repairCapsLine(caps: { tokens: number; ms: number; turns: number }): string {
   return (
     `Repair caps: each wind-down repair attempt gets at least ${caps.tokens} input+output tokens and ` +
-    `${Math.round(caps.ms / 1000)}s, at most ${caps.turns} turns, and is stopped at its allowance`
+    `${Math.round(caps.ms / 1000)}s, at most ${caps.turns} turns, is asked to wrap up about three turns before its allowance, and is stopped at it`
   );
 }
 
@@ -928,7 +932,7 @@ function memberDiagnosis(input: RunReportInput): string[] {
   if (input.resets && input.resets.length > 0) {
     lines.push(
       `- resets: ${input.resets
-        .map((reset) => `${reset.member} (${reset.reason})`)
+        .map((reset) => `${reset.member} (${reset.reason}${reset.resumed ? ", resumed its session" : ""})`)
         .join(", ")}`,
     );
   }
@@ -1126,8 +1130,9 @@ function resetsSection(input: RunReportInput): string[] {
   for (const reset of input.resets) {
     const released = reset.released.map((id) => `#${id}`).join(", ") || "none";
     const closed = reset.closed.map((id) => `#${id}`).join(", ") || "none";
-    lines.push(
-      `- ${formatClock(new Date(reset.at))} ${reset.member}: ${reset.reason}; ` +
+    lines.push(reset.resumed
+      ? `- ${formatClock(new Date(reset.at))} ${reset.member}: ${reset.reason}; resumed its session after ${reset.turns} turns, ${reset.toolCalls} tool calls, ${formatTokens(reset.tokens)} tok; nothing released`
+      : `- ${formatClock(new Date(reset.at))} ${reset.member}: ${reset.reason}; ` +
         `released ${released}; closed ${closed}; lost ${reset.turns} turns, ` +
         `${reset.toolCalls} tool calls, ${formatTokens(reset.tokens)} tok`,
     );

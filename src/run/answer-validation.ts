@@ -7,6 +7,7 @@ import type { SolvedSignal } from "../ledger/run-signals.js";
 import type { MemberState } from "../member.js";
 import { runCollaborationAction } from "../tool/collaboration-actions.js";
 import type { RunLaunch } from "./supervise.js";
+import type { HordeRun } from "./types.js";
 
 /** What a pending, unvalidated answer still needs: the cited items no confirmation has covered. */
 export interface AnswerValidationGap {
@@ -32,8 +33,7 @@ export function pickAnswerValidator(members: MemberState[], gap: AnswerValidatio
     .sort((a, b) => covers(b) - covers(a) || (load.get(a.name) ?? 0) - (load.get(b.name) ?? 0))[0];
 }
 
-function validationGap(launch: RunLaunch): AnswerValidationGap | undefined {
-  const { run } = launch;
+function validationGap(run: HordeRun): AnswerValidationGap | undefined {
   const state = readSolvedState(run.runDir);
   const proposal = state.proposal;
   if (!proposal) return undefined;
@@ -43,6 +43,15 @@ function validationGap(launch: RunLaunch): AnswerValidationGap | undefined {
   const coverage = partialCoverage(run.runDir, proposal.revision);
   const covered = new Set([...coverage.values()].flat());
   return { proposal, owners, confirmed: new Set(coverage.keys()), remaining: [...owners.keys()].filter((target) => !covered.has(target)) };
+}
+
+/**
+ * The member the repair phase would ask to validate the pending answer, if the answer is
+ * unvalidated and some member other than its proposer can cover what is left of it.
+ */
+export function repairValidatorFor(run: HordeRun): MemberState | undefined {
+  const gap = validationGap(run);
+  return gap ? pickAnswerValidator(run.members, gap, new Map()) : undefined;
 }
 
 function isValidationRequest(m: PeerMessage): boolean {
@@ -80,7 +89,7 @@ async function closeServedRequests(launch: RunLaunch, gap: AnswerValidationGap |
  */
 export async function assignAnswerValidation(launch: RunLaunch): Promise<void> {
   const { run } = launch;
-  const gap = validationGap(launch);
+  const gap = validationGap(run);
   const stillOpen = await closeServedRequests(launch, gap);
   if (!gap || stillOpen.length > 0) return;
   const state = collaborationState(run.hordeDir, run.id);

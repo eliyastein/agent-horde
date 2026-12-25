@@ -19,6 +19,15 @@ if (process.argv.includes("--mode")) {
   if (process.env.PI_HORDE_FIXTURE_REPAIR && ctx.actor === "member-1") {
     setInterval(() => {
       if (process.env.PI_HORDE_FIXTURE_REPAIR === "hang") return;
+      // The "wrap" scenario: a member that honors the wrap-up notice records its work and exits.
+      if (process.env.PI_HORDE_FIXTURE_REPAIR === "wrap") {
+        let stop;
+        try { stop = JSON.parse(fs.readFileSync(path.join(ctx.hordeDir, "runs", ctx.runId, ".stop-clean"), "utf8")); } catch { stop = undefined; }
+        if (stop?.label === "repair-cap" && stop.members.includes(ctx.actor)) {
+          process.stdout.write(JSON.stringify({ type: "message_end", message: { role: "assistant", content: [{ type: "text", text: "wrapped up after the cap notice" }], stopReason: "stop", usage: { input: 5, output: 5, cacheRead: 0, cacheWrite: 0, cost: { total: 0 } } } }) + "\n");
+          process.exit(0);
+        }
+      }
       process.stdout.write(JSON.stringify({ type: "message_end", message: { role: "assistant", content: [{ type: "text", text: "busy repair" }], stopReason: "stop", usage: { input: 40, output: 20, cacheRead: 0, cacheWrite: 0, cost: { total: 0 } } } }) + "\n");
     }, 25);
     await new Promise(() => {});
@@ -89,6 +98,8 @@ if (process.argv.includes("--mode")) {
       { index: 3, scenario: "hang", kind: "blocker", stop: "time" },
       // A greedy owner under a turn cap is stopped by turns before its tokens run out.
       { index: 4, scenario: "greedy", kind: "blocker", stop: "turns" },
+      // An owner that honors the wrap-up notice at its token cap exits with a summary, not a kill (#173).
+      { index: 5, scenario: "wrap", kind: "blocker", stop: "tokens" },
     ];
     for (const { index, scenario, kind, stop } of scenarios) {
       const caseId = `20260928-20403${index}`;
@@ -107,7 +118,8 @@ if (process.argv.includes("--mode")) {
       caseMembers[0].usage.input = 50_332;
       const caseRun = { ...run, id: caseId, runDir: caseDir, members: caseMembers, count: 6, verifier: "member-6", repairTokens: 0, controller: new AbortController(), controllers: new Map(), procs: new Map() };
       process.env.PI_HORDE_FIXTURE_REPAIR = scenario;
-      process.env.PI_HORDE_REPAIR_TOKENS = stop === "tokens" ? "300" : "50000";
+      // The wrap scenario needs an allowance of several 60-token turns, so the notice can come before the cap.
+      process.env.PI_HORDE_REPAIR_TOKENS = scenario === "wrap" ? "1500" : stop === "tokens" ? "300" : "50000";
       process.env.PI_HORDE_REPAIR_MS = scenario === "hang" ? "40000" : "20000";
       process.env.PI_HORDE_REPAIR_ROUNDS = scenario === "hang" ? "1" : "2";
       process.env.PI_HORDE_REPAIR_MIN_TOKENS = "1";
@@ -121,13 +133,30 @@ if (process.argv.includes("--mode")) {
       const caseReviews = collaborationState(hordeDir, caseId).reviews;
       assert.equal(caseReviews.filter((r) => r.actor !== "member-1").length, 7, "all seven queued artifact reviews ran despite greedy/hung owner");
       assert.ok(new Set(caseReviews.map((r) => r.actor)).size > 1, "reviews spread across non-owners instead of queuing on the verifier");
-      assert.equal(caseMembers[0].repairStopReason, stop);
-      const ownerEnd = ends.find((e) => e.actor === "member-1" && e.payload.stopReason === stop);
+      // A member that wraps up when asked was not stopped; the ask is on its repair-end event.
+      assert.equal(caseMembers[0].repairStopReason, scenario === "wrap" ? undefined : stop);
+      const ownerEnd = ends.find((e) => e.actor === "member-1" && (scenario === "wrap" ? e.payload.wrapUp === stop : e.payload.stopReason === stop));
       assert.ok(ownerEnd, "stop attribution is persisted independently from generic process kill");
       assert.ok(starts[0].payload.allowance.tokens < Number(process.env.PI_HORDE_REPAIR_TOKENS));
       assert.equal(starts[0].payload.allowance.turns, Number(process.env.PI_HORDE_REPAIR_TURNS), "the turn cap is recorded with the attempt");
       assert.ok(caseMembers[0].usage.input >= 50_332, "discovery usage survives bounded repair attempts");
-      if (stop === "tokens") assert.ok(caseRun.repairTokens < 360, "budget excludes prior discovery usage; overshoot is at most one reported 60-token message");
+      if (stop === "tokens" && scenario !== "wrap") assert.ok(caseRun.repairTokens < 360, "budget excludes prior discovery usage; overshoot is at most one reported 60-token message");
+      const ownerLog = fs.readFileSync(path.join(caseDir, "member-1.log"), "utf8");
+      assert.equal(fs.existsSync(path.join(caseDir, ".stop-clean")), false, "the wrap-up notice does not outlive the attempt");
+      if (scenario === "wrap") {
+        assert.match(ownerLog, /\[horde\] repair cap near: tokens; asked to wrap up/, "the owner is asked to wrap up before its cap");
+        assert.notEqual(ownerEnd.payload.cause, "killed", "a member that wraps up is not killed");
+        assert.ok(ownerEnd.payload.usage.input + ownerEnd.payload.usage.output < ownerEnd.payload.allowance.tokens, "it stopped inside its allowance");
+        assert.doesNotMatch(ownerLog, /\[horde\] repair stop:/);
+        assert.equal(caseMembers[0].finalText, "wrapped up after the cap notice");
+        assert.ok(!caseMembers[0].summaryIncomplete, "and its summary is complete");
+      } else {
+        assert.equal(ownerEnd.payload.cause, "killed", "a member that keeps going is killed at its allowance");
+        assert.match(ownerLog, new RegExp(`\\[horde\\] repair stop: ${stop}`));
+        // Under a 3-turn cap the ask comes at turn 1, two turns before the kill. A first turn that
+        // alone exceeds a token allowance leaves no room to ask.
+        if (stop === "turns") assert.equal(ownerEnd.payload.wrapUp, "turns", "the event records that it was asked first");
+      }
       if (stop === "turns") assert.ok(ownerEnd.payload.turns >= 3 && ownerEnd.payload.turns < 40, `the owner was stopped at the turn cap, not the token cap: ${ownerEnd.payload.turns} turns`);
     }
   } finally {

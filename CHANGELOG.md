@@ -9,6 +9,31 @@ post-mortem (#209).
 
 ### Changed
 
+- A repair attempt is asked to wrap up shortly before its allowance runs out: about three turns
+  before its token or turn cap, or in the last quarter of its time (#173). Tools other than
+  `horde` are then refused, and the member is told to respond to the requests it worked on and
+  summarize. The allowance is still a hard stop. Before, an attempt was killed at its cap with no
+  warning, mid-call, leaving no response and no summary. `repair-end` records the ask as `wrapUp`.
+- An artifact can be replaced with a corrected version: a new artifact published with
+  `supersedes: N` replaces A#N, as `supersedes: F#` does for findings, and any member may publish
+  it (#216). A byte-identical replacement is refused. The replaced artifact stops counting as an
+  output and refuses new messages, reviews and republishes. A dependency on it is reported as
+  superseded, and an answer citing it is withdrawn like one citing a superseded finding. At
+  wind-down, a blocking request on a replaced finding or artifact now resolves once the
+  replacement has a full-scope supporting review. Before, such a request stayed an acceptance
+  issue whenever its requester had exited, even after the replacement was reviewed.
+- The wind-down rule that resolves a blocking request on a revised or replaced target now needs a
+  full-scope `supports` review of the current revision, counts only each reviewer's latest review,
+  and resolves nothing while any latest review refutes it. Reviews by the owners of the original
+  target and of any replacement do not count. Before, any non-refuting review by someone other
+  than the current owner resolved it, including a partial one (#216).
+- A member reset because it finished with a blocking request or a verifier review still owed now
+  resumes its own session when its context was at most 100k tokens (#191). It keeps its claims and
+  is sent only the work it owes. A fresh session discarded that context: one such reset threw
+  away 147 turns, about a quarter of a run's tokens, then spent its budget re-reading the
+  ledgers. A crash, a stall or a larger context still gets a fresh session, which is now told the
+  findings, resources and open requests its earlier session left it. REPORT.md marks a resumed
+  reset as losing nothing.
 - `confirm-solved` counts a confirmation for the cited findings and artifacts its member did not
   write, and validates the proposal once the confirmations of its revision together cover every
   cited item (#189). A member who wrote any cited item used to be refused outright, so a run where
@@ -31,8 +56,42 @@ post-mortem (#209).
   so such a review stays limited until it is re-recorded with the disclosure in `limits` (#207
   item 1, #209).
 
+- An idea closed as a duplicate of another (`dup of #N`, `covered by #N`, or a claim refused as
+  the same work) no longer reads as coverage nobody checked (#160). The close is refused when #N
+  does not exist. The closer is told whether #N is held, unheld or already closed, with #N's
+  result and any unchecked scope it declared. The member who later closes #N with `done` or
+  `rule-out` is told which ideas were closed as duplicates of it, and to add an idea for any part
+  of their scope that was not executed.
+- Filing a finding now notes two kinds of metadata the evidence does not support (#208). A
+  `deltaOf` finding that shares no identifier and no claim-line word with the finding it extends
+  is told that a delta adds evidence for the same claim, and to refile a different subject as its
+  own finding. A finding filed `support=tested` or `reproduced` whose text says the work was
+  offline, a source reading or not re-run is told what the label means and to amend it to
+  `derived` or `sourced`. Both are still recorded. The member task text defines the two labels
+  and `deltaOf` the same way.
+
+- A review that records a `correction` on an artifact now tells the reviewer which findings the
+  artifact depends on, and to put the same correction to any of them that states the corrected
+  detail. The correction opens a request on the artifact only, and a finding kept a wrong value
+  after the document quoting it was corrected (#162).
+
 ### Fixed
 
+- A deliverable with objectively wrong citations (an unknown R#, or a V# that reviews another
+  target or an earlier revision) goes back to the synthesis member once, with each one named, to
+  cite the right review or reword the sentence. Before, finalize struck them and left
+  `[citation removed]` holes in the operator's text. A citation still wrong after that pass is
+  struck: one that stood alone (in a list, a table cell or parentheses) is removed with its
+  punctuation, and only one that is part of a sentence leaves the marker. The synthesis member is
+  also told to take counts of accepted, disputed and unreviewed items from ACCEPTANCE.json (#174).
+- An unvalidated SOLVED proposal made after every other member exited no longer commits at once
+  when another member could validate it. Committing stopped the run, which skipped the repair
+  phase, so the parent never asked a validator and the answer ended `solved-unvalidated`. The
+  proposal now stays pending until discovery ends, and the repair phase asks the member whose
+  confirmation covers the most of it (#189).
+- A rejected assignment from the scheduler after discovery no longer fails the run. The repair
+  phase reports the error and carries on, and the run still writes its deliverable. A review
+  assigned to a replaced artifact aborted a run this way (#216).
 - Members and the post-mortem and deliverable helpers are started with the parent pi's own
   extension flags (`-ne`/`--no-extensions` and each `-e`/`--extension` value: a local path made
   absolute as pi resolves it, a package source such as `npm:` or `git:` unchanged). They

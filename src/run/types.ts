@@ -97,6 +97,8 @@ export interface HordeRun extends MemberRunInfo {
   solvedValidatedAt?: number | undefined;
   /** True once the parent has warned that a validated solve is held only by collaboration debt. */
   solvedCollabNotice?: boolean | undefined;
+  /** True once the parent has said an unvalidated answer waits for the repair phase to ask a validator. */
+  solvedRepairNotice?: boolean | undefined;
   /** The swarm's `--budget` in dollars, recorded per run for TASK.md and the events. */
   budget?: number | undefined;
   /** Cost in dollars of each member session that has ended, for the budget's admission check. */

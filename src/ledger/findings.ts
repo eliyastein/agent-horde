@@ -1,13 +1,13 @@
 import * as fs from "node:fs";
 import { createHash } from "node:crypto";
-import { collaborationState, hasUncheckedScope, latestArtifactReviews } from "./collaboration.js";
+import { artifactSuccessor, collaborationState, hasUncheckedScope, latestArtifactReviews } from "./collaboration.js";
 import type { ArtifactRecord, PeerMessage, ReviewRecord } from "./collaboration.js";
 import { formatClock, oneLine } from "../format.js";
 import { RUN_HEADING } from "./board.js";
 import { registerConcern } from "./concerns.js";
 import { appendEntry, hordePaths, neutralizeHeadings, requireConclusion, requireText, writeFileAtomic } from "./files.js";
 import { withHordeLock } from "./lock.js";
-import { bestTextMatch, factAnchors, stripLeadingId } from "./text-match.js";
+import { bestTextMatch, factAnchors, salientTokens, stripLeadingId } from "./text-match.js";
 
 export async function postFinding(
   hordeDir: string,
@@ -278,6 +278,38 @@ interface AddFindingResult {
   concernAdvisory?: string | undefined;
   /** A finding under a different concern cites the same strong entities: advisory. */
   overlapAdvisory?: string | undefined;
+  /** A delta that shares no identifier or term with the finding it extends: advisory. */
+  deltaAdvisory?: string | undefined;
+}
+
+/**
+ * Salient words of a text with its strong entities cut out first, so two different hosts under
+ * one domain (`portal.example.com`, `files.example.org`) do not count as sharing "example".
+ */
+function wordsOutsideAnchors(text: string): Set<string> {
+  let prose = text.toLowerCase();
+  for (const anchor of factAnchors(text)) prose = prose.split(anchor).join(" ");
+  return salientTokens(prose);
+}
+
+/**
+ * The advisory for a delta that shares nothing with its parent: no strong entity (host, path,
+ * hash, id) and no salient word of the parent's claim line. A delta files under the parent's
+ * concern and skips the duplicate and concern checks, so unrelated results attached this way end
+ * up reported as one finding (#208). The finding is still recorded: shared wording cannot prove a
+ * delta is on the same claim, but sharing nothing is worth a line while the member can refile.
+ */
+export function deltaAdvisoryFor(draft: FindingDraft, parent: FindingEntry | undefined): string | undefined {
+  if (!parent) return undefined;
+  const parentAnchors = factAnchors(parent.body);
+  if ([...factAnchors(draft.body)].some((anchor) => parentAnchors.has(anchor))) return undefined;
+  const claimWords = wordsOutsideAnchors(parent.title);
+  if ([...wordsOutsideAnchors(draft.body)].some((word) => claimWords.has(word))) return undefined;
+  return (
+    `this shares no identifier or term with F${parent.id} ("${oneLine(parent.title, 100)}"). deltaOf adds evidence ` +
+    `for the same claim, and the report folds a delta into its parent. If this is a different subject, refile it ` +
+    `as its own finding with supersedes naming this one`
+  );
 }
 
 /** Two strong entities in common is enough signal that two findings may be the same subject. */
@@ -313,7 +345,7 @@ export function overlapAdvisoryFor(draft: FindingDraft, scoped: FindingEntry[]):
 }
 
 /** What a new finding is checked and filed with. */
-interface FindingDraft {
+export interface FindingDraft {
   runId: string;
   author: string;
   body: string;
@@ -484,7 +516,8 @@ export async function addFinding(
     if (duplicate) return corroborate(findingsPath, content, duplicate, author);
     const overlapAdvisory =
       meta.deltaOf === undefined && meta.supersedes === undefined ? overlapAdvisoryFor(draft, scoped) : undefined;
-    return { ...appendFinding(findingsPath, content, all, draft), concernAdvisory, overlapAdvisory };
+    const deltaAdvisory = meta.deltaOf === undefined ? undefined : deltaAdvisoryFor(draft, scoped.find((entry) => entry.id === meta.deltaOf));
+    return { ...appendFinding(findingsPath, content, all, draft), concernAdvisory, overlapAdvisory, deltaAdvisory };
   });
 }
 
@@ -670,7 +703,7 @@ export function answerCitations(findings: FindingEntry[], text: string, artifact
     if (finding.supersededBy === undefined && new RegExp(`\\bF${finding.id}\\b`).test(text)) cites[`F${finding.id}`] = findingRevision(finding);
   }
   for (const artifact of artifacts) {
-    if (new RegExp(`\\b${artifact.id}\\b`).test(text)) cites[artifact.id] = artifact.hash;
+    if (!artifactSuccessor(artifacts, artifact.id) && new RegExp(`\\b${artifact.id}\\b`).test(text)) cites[artifact.id] = artifact.hash;
   }
   return cites;
 }
@@ -685,8 +718,9 @@ export function answerCitationOwners(hordeDir: string, runId: string, text: stri
   for (const finding of listFindingsForRun(hordeDir, runId)) {
     if (finding.supersededBy === undefined && new RegExp(`\\bF${finding.id}\\b`).test(text)) owners.set(`F${finding.id}`, finding.author);
   }
-  for (const artifact of collaborationState(hordeDir, runId).artifacts) {
-    if (new RegExp(`\\b${artifact.id}\\b`).test(text)) owners.set(artifact.id, artifact.owner);
+  const { artifacts } = collaborationState(hordeDir, runId);
+  for (const artifact of artifacts) {
+    if (!artifactSuccessor(artifacts, artifact.id) && new RegExp(`\\b${artifact.id}\\b`).test(text)) owners.set(artifact.id, artifact.owner);
   }
   return owners;
 }
@@ -701,13 +735,14 @@ export function answerArtifactsLackingReview(hordeDir: string, runId: string, te
   const state = collaborationState(hordeDir, runId);
   return state.artifacts
     .filter((artifact) => new RegExp(`\\b${artifact.id}\\b`).test(text))
-    .filter((artifact) => !latestArtifactReviews(state, artifact).some((review) => review.actor !== artifact.owner && review.actor !== proposer))
+    .filter((artifact) => artifactSuccessor(state.artifacts, artifact.id) !== undefined ||
+      !latestArtifactReviews(state, artifact).some((review) => review.actor !== artifact.owner && review.actor !== proposer))
     .map((artifact) => artifact.id);
 }
 
 /**
- * Citations an answer can no longer stand on: findings superseded since it was written, findings
- * amended and artifacts republished since the revisions it pinned. Each ships a stale reading as
+ * Citations an answer can no longer stand on: findings and artifacts superseded since it was
+ * written, findings amended and artifacts republished since the revisions it pinned. Each ships a stale reading as
  * the result.
  */
 export function staleAnswerCitations(
@@ -717,6 +752,10 @@ export function staleAnswerCitations(
   artifacts: ArtifactRecord[] = [],
 ): string[] {
   const stale = supersededCitations(text, findings).map((citation) => `superseded ${citation}`);
+  for (const artifact of artifacts) {
+    const successor = artifactSuccessor(artifacts, artifact.id);
+    if (successor && new RegExp(`\\b${artifact.id}\\b`).test(text)) stale.push(`superseded ${artifact.id} (now ${successor.id})`);
+  }
   for (const [target, revision] of Object.entries(cites)) {
     const finding = findings.find((entry) => `F${entry.id}` === target);
     if (finding && finding.supersededBy === undefined && findingRevision(finding) !== revision) stale.push(`amended ${target}`);

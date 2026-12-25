@@ -1,5 +1,6 @@
-import { collaborationState, openMessages } from "../ledger/collaboration.js";
+import { artifactSuccessor, collaborationState, openMessages } from "../ledger/collaboration.js";
 import type { ArtifactRecord, CollaborationState } from "../ledger/collaboration.js";
+import { recordEvent } from "../ledger/events.js";
 import { runCollaborationAction } from "../tool/collaboration-actions.js";
 import { currentTarget, targetInfo } from "../tool/collaboration-target.js";
 import type { MemberState } from "../member.js";
@@ -49,13 +50,32 @@ function settled(artifact: ArtifactRecord, settleMs: number): boolean {
   return Date.now() - Date.parse(artifact.publishedAt) >= settleMs;
 }
 
+/**
+ * The parent's own review and repin requests on a replaced artifact are moot: the artifact takes no
+ * reviews or republishes, and its replacement gets its own review request. Close them so the repair
+ * phase does not respawn a member for work the tool would refuse.
+ */
+async function closeSupersededRequests(ctx: { hordeDir: string; runId: string; actor: string; attempt: string }, state: CollaborationState): Promise<void> {
+  for (const m of openMessages(state)) {
+    if (m.sender !== "parent" || !["review-request", "handoff"].includes(m.kind)) continue;
+    const successor = artifactSuccessor(state.artifacts, m.target);
+    if (!successor) continue;
+    await recordEvent(ctx, "repair-closed", {
+      payload: { transition: { id: m.id, state: "resolved", text: `Closed by the scheduler: ${m.target} was superseded by ${successor.id}.` }, reason: "target-superseded" },
+      parents: [m.id],
+    });
+  }
+}
+
 async function assignArtifactReviews(launch: RunLaunch, options: ScheduleOptions): Promise<void> {
   const { run } = launch;
   const ctx = { hordeDir: run.hordeDir, runId: run.id, actor: "parent", attempt: "scheduler" };
   const state = collaborationState(run.hordeDir, run.id);
   const load = reviewLoad(state);
+  await closeSupersededRequests(ctx, state);
   for (const artifact of state.artifacts) {
     if (stopReason(launch)) return;
+    if (artifactSuccessor(state.artifacts, artifact.id)) continue;
     if (!settled(artifact, options.settleMs)) continue;
     if (state.reviews.some((r) => r.target === artifact.id && r.revision === artifact.hash)) continue;
     if (state.messages.some((m) => m.target === artifact.id && m.revision === artifact.hash && m.kind === "review-request")) continue;
@@ -109,6 +129,7 @@ async function assignDependencyRepins(launch: RunLaunch): Promise<void> {
   const state = collaborationState(run.hordeDir, run.id);
   for (const artifact of state.artifacts) {
     if (stopReason(launch)) return;
+    if (artifactSuccessor(state.artifacts, artifact.id)) continue;
     const moved = artifact.dependencies.flatMap(({ target }) => {
       const successor = successorOf(ctx, target);
       return successor === undefined ? [] : [`${target} -> ${successor}`];

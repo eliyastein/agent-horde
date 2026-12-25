@@ -92,6 +92,10 @@ export interface MemberState {
   resetPending?: string | undefined;
   /** Extra identity line for a replacement session, naming what was reset and why. */
   resetNote?: string | undefined;
+  /** Prompt tokens of the session's latest model call: the size of its context. */
+  contextTokens?: number | undefined;
+  /** Set when the next session continues the member's previous one: the message it is sent in place of the task. */
+  resume?: string | undefined;
 }
 
 /** One fresh-context reset of a member, kept for the run report. */
@@ -103,6 +107,8 @@ export interface MemberReset {
   released: number[];
   /** Ideas closed because a finding of the dead session referenced them. */
   closed: number[];
+  /** True when the member continued its own session instead of starting a fresh one. */
+  resumed?: boolean | undefined;
   turns: number;
   toolCalls: number;
   tokens: number;
@@ -337,6 +343,8 @@ export function resetMemberState(member: MemberState): void {
   member.exitCode = undefined;
   member.endedAt = undefined;
   member.paused = false;
+  member.contextTokens = undefined;
+  member.resume = undefined;
   member.startedAt = Date.now();
 }
 
@@ -428,13 +436,14 @@ export function buildMemberArgs(input: SpawnMemberInput): string[] {
   const args = [
     "--mode", "json", "-p",
     "--session-dir", memberSessionDir(run.runDir, member.name),
+    ...(member.resume ? ["--continue"] : []),
     "--append-system-prompt", path.join(run.runDir, "SYSTEM.md"),
     "--append-system-prompt", identityLine(run, member, input.role),
   ];
   if (input.model) args.push("--model", `${input.model.provider}/${input.model.id}`);
   if (input.thinkingLevel) args.push("--thinking", input.thinkingLevel);
   if (input.approve) args.push("--approve");
-  args.push("--", run.prompt);
+  args.push("--", member.resume ?? run.prompt);
   return args;
 }
 
@@ -552,6 +561,8 @@ function applyAssistantMessageEnd(member: MemberState, message: Record<string, u
     member.usage[key] += delta[key];
     member.lifetime[key] += delta[key];
   }
+  const context = delta.input + delta.cacheRead + delta.cacheWrite;
+  if (context > 0) member.contextTokens = context;
   const text = messageText(message);
   if (text.trim()) {
     member.finalText = text;

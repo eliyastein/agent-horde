@@ -14,6 +14,7 @@ import {
 } from "../ledger/findings.js";
 import { textOverlap } from "../ledger/text-match.js";
 import { addIdea, claimIdea, dropIdea, finishIdea, listIdeas, ruleOutIdea, ruleOutUnchecked } from "../ledger/ideas.js";
+import { duplicateCloseNote, inheritedScopeNote, requireDuplicateTarget } from "./duplicate-close.js";
 import type { Idea } from "../ledger/ideas.js";
 import { claimResource, listResources } from "../ledger/resources.js";
 import {
@@ -199,7 +200,7 @@ async function findingAction(ctx: ActionContext): Promise<ActionResult> {
   const text = params.text ?? "";
   validateFindingResourceCitations(hordeDir, runId, text);
   const concern = normalizeConcern(params.concern);
-  const { finding, duplicateOf, corroborationFull, concernAdvisory, overlapAdvisory } = await addFinding(
+  const { finding, duplicateOf, corroborationFull, concernAdvisory, overlapAdvisory, deltaAdvisory } = await addFinding(
     hordeDir,
     runId ?? "",
     member,
@@ -226,8 +227,31 @@ async function findingAction(ctx: ActionContext): Promise<ActionResult> {
       duplicate: true,
     };
   }
-  const advisory = [concernAdvisory, overlapAdvisory].filter(Boolean).map((note) => `\nNote: ${note}`).join("");
+  const advisory = [concernAdvisory, overlapAdvisory, deltaAdvisory, executionSupportNote(params.support, text)]
+    .filter(Boolean)
+    .map((note) => `\nNote: ${note}`)
+    .join("");
   return { text: `Recorded finding F${finding.id} [${concern}]: ${finding.title}${advisory}${unregisteredHarness(ctx, text)}${undefinedResourceNote(ctx, text)}`, id: finding.id };
+}
+
+/** Wording that says the evidence was read or analyzed, not executed, in this run. */
+const NOT_EXECUTED =
+  /\b(?:offline|static(?:ally)? analy[sz]\w+|source reading|code reading|by inspection|not (?:re-?)?(?:run|executed|reproduced)|(?:retained|archived|saved|earlier|previous(?:ly)?[ -]captured) (?:captures?|logs?|traces?|data|output))\b/i;
+
+/**
+ * `tested` and `reproduced` say the author executed the claim in this run. A finding filed with
+ * either whose own text describes offline analysis keeps its label, and the receipt says what the
+ * label means, since the answer and the report repeat it as "tested" (#208).
+ */
+export function executionSupportNote(support: string | undefined, text: string): string | undefined {
+  if (support !== "tested" && support !== "reproduced") return undefined;
+  const match = NOT_EXECUTED.exec(text);
+  if (!match) return undefined;
+  return (
+    `support=${support} says you executed this claim in this run, and the text says "${match[0]}". ` +
+    `If the result comes from analysis of existing data or source, amend it with support=derived or sourced; ` +
+    `if only part was executed, say which part in the text`
+  );
 }
 
 /**
@@ -680,8 +704,14 @@ async function doneAction(ctx: ActionContext): Promise<ActionResult> {
         "Use done only for work that produced a result.",
     );
   }
+  const survivor = requireDuplicateTarget(listIdeas(hordeDir), requireId(params), note);
   const idea = await finishIdea(hordeDir, member, requireId(params), note || undefined);
-  return closedIdea(ctx, idea, `Done #${idea.id}: ${idea.text}`);
+  return closedIdea(ctx, idea, `Done #${idea.id}: ${idea.text}${scopeNotes(hordeDir, idea, survivor)}`);
+}
+
+/** Receipt notes on whose result a duplicate's scope rests, for the idea just closed. */
+function scopeNotes(hordeDir: string, closed: Idea, survivor: Idea | undefined): string {
+  return duplicateCloseNote(closed, survivor) + inheritedScopeNote(listIdeas(hordeDir), closed);
 }
 
 async function dropAction(ctx: ActionContext): Promise<ActionResult> {
@@ -699,8 +729,9 @@ async function ruleOutAction(ctx: ActionContext): Promise<ActionResult> {
         "checked, so nobody cites it as coverage of a check that was never made",
     );
   }
+  const survivor = requireDuplicateTarget(listIdeas(hordeDir), requireId(params), closeNote(params));
   const idea = await ruleOutIdea(hordeDir, member, requireId(params), closeNote(params), params.unchecked);
-  return closedIdea(ctx, idea, `Ruled out #${idea.id}: ${idea.note ?? "dead end"}`);
+  return closedIdea(ctx, idea, `Ruled out #${idea.id}: ${idea.note ?? "dead end"}${scopeNotes(hordeDir, idea, survivor)}`);
 }
 
 /**
