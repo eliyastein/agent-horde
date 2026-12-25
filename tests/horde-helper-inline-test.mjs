@@ -61,7 +61,11 @@ try {
   assert.match(correction, /^The deliverable you wrote for horde run R1 has citations that are objectively wrong:\n\n- DELIVERABLE\.md cites V9 for F1, but V9 reviews F2\n/);
   assert.match(correction, /Return the complete deliverable with only those citations corrected/);
   assert.match(correction, /Change nothing else/);
-  assert.ok(correction.endsWith("# Loader audit\n\nF1 holds (V9)."), "the draft is carried verbatim");
+  assert.ok(
+    correction.endsWith("\n===== DELIVERABLE.md as written =====\n# Loader audit\n\nF1 holds (V9).\n===== end of DELIVERABLE.md as written ====="),
+    "the draft is carried verbatim between markers, so text the helper appends after it is not read as part of it",
+  );
+  assert.match(correction, /The markers, and anything\nafter the second one, are not part of it\./);
 
   // The corrected text replaces the draft only when it fixed something and is still the whole document.
   const draft = "x".repeat(1000);

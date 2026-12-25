@@ -281,6 +281,9 @@ export async function runDeliverable(state: HordeState, run: HordeRun): Promise<
   }
 }
 
+const DRAFT_START = "===== DELIVERABLE.md as written =====";
+const DRAFT_END = "===== end of DELIVERABLE.md as written =====";
+
 /** The task for the one correction pass a deliverable gets when its citations are objectively wrong. */
 export function deliverableCorrectionTask(run: HordeRun, draft: string, errors: string[]): string {
   return [
@@ -294,9 +297,12 @@ export function deliverableCorrectionTask(run: HordeRun, draft: string, errors: 
     `sentence so it claims only what the ledgers support. Change nothing else: keep every other`,
     `sentence, table and heading as it is. Output only markdown.`,
     ``,
-    `The deliverable as written:`,
+    `The deliverable as written is between the two marker lines below. The markers, and anything`,
+    `after the second one, are not part of it.`,
     ``,
+    DRAFT_START,
     draft,
+    DRAFT_END,
   ].join("\n");
 }
 
