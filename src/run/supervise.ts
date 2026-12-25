@@ -5,8 +5,9 @@ import type { ExtensionCommandContext } from "@earendil-works/pi-coding-agent";
 import { envNumber, errorMessage, formatUsd } from "../format.js";
 import { postBoard } from "../ledger/board.js";
 import { collaborationState, openMessages } from "../ledger/collaboration.js";
-import { pendingReviewsForMember } from "../ledger/findings.js";
+import { listFindingsForRun, pendingReviewsForMember } from "../ledger/findings.js";
 import { reconcileOwnedIdeas } from "../ledger/ideas.js";
+import { listResources } from "../ledger/resources.js";
 import { cleanStopRequestedFor, clearHeartbeat, readHeartbeat } from "../ledger/run-signals.js";
 import { resetMemberState, spawnMember } from "../member.js";
 import type { MemberState } from "../member.js";
@@ -201,6 +202,34 @@ function resetReasonForExit(launch: RunLaunch, member: MemberState): string | un
   return reason;
 }
 
+/**
+ * What an earlier session left that the fresh one now answers for: its live findings, the
+ * resources it holds, and requests still waiting on it. A fresh session told nothing reopened
+ * adjacent ground as new ideas and left these without an owner checking them (#191).
+ */
+export function inheritedWork(run: HordeRun, name: string): string {
+  try {
+    const findings = listFindingsForRun(run.hordeDir, run.id).filter((f) => f.author === name && f.supersededBy === undefined).map((f) => `F${f.id}`);
+    const resources = listResources(run.hordeDir).filter((r) => r.owner === name && (r.ownerRunId === undefined || r.ownerRunId === run.id)).map((r) => `R${r.id}`);
+    const requests = openMessages(collaborationState(run.hordeDir, run.id)).filter((m) => m.to === name && m.state !== "responded").map((m) => m.id);
+    const parts = [
+      findings.length ? `findings ${findings.join(", ")} (amend or supersede any that no longer hold)` : "",
+      resources.length ? `resources ${resources.join(", ")} (check they still run before relying on them)` : "",
+      requests.length ? `requests ${requests.join(", ")} (answer them before new work)` : "",
+    ].filter(Boolean);
+    return parts.length ? ` The earlier session left you ${parts.join("; ")}.` : "";
+  } catch {
+    // An unreadable ledger is reported elsewhere; the reset still goes ahead.
+    return "";
+  }
+}
+
+/** Tell the board the member continues its own session; nothing is released. */
+async function announceResume(run: HordeRun, member: MemberState, reason: string): Promise<{ released: number[]; closed: number[] }> {
+  await postBoard(run.hordeDir, "parent", `${member.name} resumes its own session (${reason}); its claims stand.`);
+  return { released: [], closed: [] };
+}
+
 /** Release the member's ideas and tell the board a fresh session replaces it. */
 async function releaseForReset(
   run: HordeRun,
@@ -279,7 +308,28 @@ async function standDownNoWork(run: HordeRun, member: MemberState): Promise<void
  * name. Runs only after the old process has closed, so the ledger reconcile
  * never races a live writer.
  */
+/** Above this context size a resumed session costs more per turn than a fresh one re-reading the ledgers. */
+const RESUME_MAX_CONTEXT = 100_000;
+
+/**
+ * A member that finished its session but still owes a reply or a review is sent back into that
+ * same session, which already holds the work the request is about. A fresh session threw that
+ * context away: one reset for a single blocking request discarded 147 turns and about a quarter of
+ * a run's tokens, then spent its own budget re-reading the ledgers (#191). A crash, a stall or a
+ * large context still gets a fresh session.
+ */
+export function resumeMessage(member: MemberState, reason: string): string | undefined {
+  const blocking = reason.startsWith("blocking backlog");
+  if (!blocking && !reason.startsWith("verification backlog")) return undefined;
+  if (member.endCause !== "completed" || member.contextTokens === undefined || member.contextTokens > RESUME_MAX_CONTEXT) return undefined;
+  const task = blocking
+    ? "Answer the blocking requests it names: read 'horde inbox', make the correction each one names, republish or amend, and respond with the current revision."
+    : "Review the findings it names, with any verdict and an honest unchecked scope.";
+  return `The parent reopened your session: it ended with ${reason}. ${task} Then stop.`;
+}
+
 async function performReset(run: HordeRun, member: MemberState, reason: string): Promise<void> {
+  const resume = resumeMessage(member, reason);
   member.resets = (member.resets ?? 0) + 1;
   fs.appendFileSync(
     path.join(run.runDir, `${member.name}.log`),
@@ -288,21 +338,32 @@ async function performReset(run: HordeRun, member: MemberState, reason: string):
   if (reason.startsWith("blocking backlog")) {
     run.backlogServed = [...(run.backlogServed ?? []), ...owedBlockers(run, member).map((id) => `${member.name}:${id}`)];
   }
-  const { released, closed } = await releaseForReset(run, member, reason);
+  // A resumed session keeps its claims: it is the same session, not a replacement.
+  const { released, closed } = resume ? await announceResume(run, member, reason) : await releaseForReset(run, member, reason);
   run.resets.push({
     member: member.name,
     reason,
     at: Date.now(),
     released,
     closed,
+    ...(resume ? { resumed: true } : {}),
     turns: member.turns,
     toolCalls: member.toolCalls,
     tokens: member.usage.input + member.usage.output,
   });
-  await recordLifecycle(run, "member-reset", { member: member.name, reason, released, closed, resets: member.resets });
+  await recordLifecycle(run, "member-reset", { member: member.name, reason, released, closed, resets: member.resets, ...(resume ? { resumed: true } : {}) });
+  if (resume) {
+    clearHeartbeat(run.runDir, member.name);
+    resetMemberState(member);
+    member.resume = resume;
+    safeNotify(run, `horde ${run.id}: ${member.name} resumes its session (${reason})`, "warning");
+    refreshRun(run);
+    return;
+  }
   member.resetNote =
     `You replace an earlier session of ${member.name} that was reset for ${reason}; ` +
     "its ideas were released. Read BOARD.md and FINDINGS.md before claiming." +
+    inheritedWork(run, member.name) +
     (reason.startsWith("verification backlog") ? " Review the findings named above, with any verdict and an honest unchecked scope, before anything else." : "") +
     (reason.startsWith("blocking backlog") ? " Answer the blocking requests named above before anything else: read 'horde inbox', make the correction each one names, republish or amend, and respond with the current revision." : "");
   clearHeartbeat(run.runDir, member.name);
