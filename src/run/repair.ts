@@ -13,6 +13,7 @@ import type { MemberState } from "../member.js";
 import { budgetShortfall } from "./budget.js";
 import { hardStopMembers } from "./controls.js";
 import { scheduleCollaboration, stopReason } from "./schedule.js";
+import { safeNotify } from "./ui.js";
 import { spawnOne } from "./supervise.js";
 import type { RunLaunch } from "./supervise.js";
 
@@ -456,12 +457,24 @@ export function blockedOnServed(eligible: Array<{ member: MemberState; queue: Pe
   return moved;
 }
 
+/**
+ * Schedule with every member eligible. A scheduling error is reported and the phase goes on with
+ * the queues it has: one refused assignment otherwise failed the run before its deliverable.
+ */
+async function scheduleAfterDiscovery(launch: RunLaunch): Promise<void> {
+  try {
+    await scheduleCollaboration(launch, { settleMs: 0, liveOnly: false });
+  } catch (error) {
+    safeNotify(launch.run, `horde ${launch.run.id}: repair scheduling failed, continuing: ${error instanceof Error ? error.message : String(error)}`, "error");
+  }
+}
+
 async function runRepairRounds(launch: RunLaunch, begin: (budget: RepairBudget) => Promise<void>): Promise<void> {
   const { run } = launch;
   const rounds = Math.max(0, Math.min(6, envNumber("PI_HORDE_REPAIR_ROUNDS", 4)));
   if (rounds === 0 || stopReason(launch)) return;
   const phase: RepairPhase = { launch, floors: repairFloors(), stalled: new Map() };
-  await scheduleCollaboration(launch, { settleMs: 0, liveOnly: false });
+  await scheduleAfterDiscovery(launch);
   // Close the acknowledgments a validated answer leaves behind before sizing the budget, so they
   // neither fund an attempt nor make their sender eligible for one.
   await closeConfirmedBookkeeping(phase);
@@ -471,7 +484,7 @@ async function runRepairRounds(launch: RunLaunch, begin: (budget: RepairBudget) 
   const exhausted = () => stopReason(launch) || Date.now() >= deadline || (run.repairTokens ?? 0) >= budget.tokens;
   for (let round = 0; round < rounds; round++) {
     if (exhausted()) return;
-    if (round > 0) await scheduleCollaboration(launch, { settleMs: 0, liveOnly: false });
+    if (round > 0) await scheduleAfterDiscovery(launch);
     // A worker that responded last round may have left a confirmation awaiting closure; close it
     // here rather than respawn its sender to acknowledge it.
     if (round > 0) await closeConfirmedBookkeeping(phase);

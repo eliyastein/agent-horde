@@ -20,6 +20,8 @@ const findings = await jiti.import("../src/ledger/findings.ts");
 const collab = await jiti.import("../src/ledger/collaboration.ts");
 const protocol = await jiti.import("../src/tool/collaboration-actions.ts");
 const report = await jiti.import("../src/collaboration-report.ts");
+const schedule = await jiti.import("../src/run/schedule.ts");
+const { newMemberState } = await jiti.import("../src/member.ts");
 
 fs.mkdirSync(".tmp", { recursive: true });
 const cwd = fs.mkdtempSync(path.resolve(".tmp/horde-issue216-"));
@@ -46,6 +48,13 @@ const review = async (actor, artifact) =>
 const original = (await findings.addFinding(hordeDir, runId, "member-1", "The beacon posts to port 8443\nseen in the capture", { concern: "beacon-port", concernDef: "beacon port", concernNew: true })).finding;
 const matrix = await publish("member-1", "matrix.md", "| row | finding |\n| 1 | F1 |\n| 2 | F3 |\n");
 const dependent = await publish("member-3", "summary.md", "summary of the matrix\n", { dependsOn: [matrix.id] });
+// The scheduler assigns the document a review while members run.
+const members = [1, 2, 3].map((n) => newMemberState(n));
+for (const m of members) m.status = "running";
+const launch = { run: { id: runId, hordeDir, runDir, members, count: 3, controller: new AbortController() }, state: { disposed: false } };
+await schedule.scheduleCollaboration(launch, { settleMs: 0, liveOnly: true });
+const assigned = collab.openMessages(collab.collaborationState(hordeDir, runId)).find((m) => m.sender === "parent" && m.target === matrix.id);
+assert.equal(assigned?.kind, "review-request");
 const onFinding = await challenge(`F${original.id}`, findings.findingRevision(original), "member-1");
 const onMatrix = await challenge(matrix.id, matrix.hash, "member-1");
 
@@ -55,6 +64,7 @@ const n = Number(matrix.id.slice(1));
 await assert.rejects(publish("member-3", "other.md", "x\n", { supersedes: 99999 }), /supersedes names A99999, which is not an artifact in this run/);
 fs.writeFileSync(path.join(runDir, "artifacts", "tool.sh"), "echo hi\n");
 await assert.rejects(command("member-3", { action: "artifact", artifactPath: "artifacts/tool.sh", artifactKind: "runnable", criteria: "runs", supersedes: n }), new RegExp(`${matrix.id} is a document artifact; its replacement must be the same kind`));
+await assert.rejects(publish("member-3", "matrix-copy.md", "| row | finding |\n| 1 | F1 |\n| 2 | F3 |\n", { supersedes: n }), /byte-identical to A\d+; a replacement must change the file/);
 const replacement = await publish("member-3", "matrix-corrected.md", "| row | finding |\n| 1 | F1 |\n| 2 | F2 |\n", { supersedes: n });
 assert.equal(replacement.supersedes, matrix.id, "the replacement records what it replaces");
 await assert.rejects(publish("member-2", "matrix-again.md", "y\n", { supersedes: n }), new RegExp(`${matrix.id} was already superseded by ${replacement.id}; supersede ${replacement.id} instead`));
@@ -65,6 +75,29 @@ await assert.rejects(command("member-2", { action: "message", target: matrix.id,
 const republished = await publish("member-3", "matrix-corrected.md", "| row | finding |\n| 1 | F1 |\n| 2 | F2 |\n| 3 | F4 |\n", { target: replacement.id, revision: replacement.hash });
 assert.equal(republished.supersedes, matrix.id);
 
+// The scheduler skips the replaced document instead of assigning it a review the tool would refuse
+// (this aborted a live run), closes its earlier assignment, and assigns the replacement.
+await schedule.scheduleCollaboration(launch, { settleMs: 0, liveOnly: false });
+const scheduled = collab.collaborationState(hordeDir, runId);
+assert.equal(scheduled.messages.find((m) => m.id === assigned.id).state, "resolved", "the replaced document's review assignment is closed");
+assert.ok(!collab.openMessages(scheduled).some((m) => m.sender === "parent" && m.target === matrix.id), "no new request targets the replaced document");
+assert.ok(collab.openMessages(scheduled).some((m) => m.sender === "parent" && m.target === republished.id && m.kind === "review-request"), "the replacement is assigned a review");
+
+// A document replaced before it was ever assigned a review is skipped too, not assigned and refused.
+const draft = await publish("member-1", "notes.md", "draft notes\n");
+const notes = await publish("member-3", "notes-corrected.md", "corrected notes\n", { supersedes: Number(draft.id.slice(1)) });
+await schedule.scheduleCollaboration(launch, { settleMs: 0, liveOnly: false });
+const afterDraft = collab.collaborationState(hordeDir, runId);
+assert.ok(!afterDraft.messages.some((m) => m.target === draft.id), "the replaced draft gets no request");
+assert.ok(afterDraft.messages.some((m) => m.target === notes.id && m.kind === "review-request"));
+
+// An answer citing the replaced document is stale, and the replaced document is not a citation to confirm.
+const answer = `Rows are in ${matrix.id} and F${corrected.id}`;
+const all = findings.listFindingsForRun(hordeDir, runId);
+assert.deepEqual(findings.staleAnswerCitations(all, answer, {}, scheduled.artifacts), [`superseded ${matrix.id} (now ${replacement.id})`]);
+assert.ok(!(matrix.id in findings.answerCitations(all, answer, scheduled.artifacts)));
+assert.ok(!findings.answerCitationOwners(hordeDir, runId, answer).has(matrix.id));
+
 // Before anyone reviews the replacements, the requests stay acceptance issues, marked as fixed.
 const before = report.loadCollaborationReport(hordeDir, runId, true);
 assert.ok(before.issues.some((i) => i.includes(`${matrix.id} was superseded by ${replacement.id}`) && i.includes("no independent review (fixed, awaiting reattestation)")), before.issues.join("\n"));
@@ -73,8 +106,12 @@ assert.ok(!before.issues.some((i) => i.startsWith(`${matrix.id}@`)), "the replac
 assert.ok(before.issues.some((i) => i.startsWith(`${dependent.id}@`) && i.includes(`dependency ${matrix.id} superseded by ${replacement.id}`)), "a dependent is told to republish against the replacement");
 assert.equal(await report.clearOrphanedBlockers(hordeDir, runId), 0, "nothing resolves before the replacements are reviewed");
 
-// A review by the replacement's own owner does not count; member-2's reviews do.
+// Only a full supporting review by someone with no stake in the chain settles it: not the
+// replacement's owner, not the original owner, and not a review that leaves scope unchecked.
 await assert.rejects(review("member-3", republished), /an independent review needs another member/);
+await review("member-1", republished);
+await command("member-2", { action: "review", target: republished.id, revision: republished.hash, verdict: "supports", support: "sourced", checked: "rows 1 and 2", unchecked: "row 3", evidenceText: "two rows checked", text: "holds so far" });
+assert.equal(await report.clearOrphanedBlockers(hordeDir, runId), 0, "the original owner's review and a partial review settle nothing");
 await review("member-2", republished);
 await command("member-2", { action: "review", target: `F${corrected.id}`, revision: findings.findingRevision(corrected), verdict: "supports", support: "tested", checked: "the port and TLS", unchecked: "", evidenceText: "re-captured", text: "holds" });
 

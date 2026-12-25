@@ -107,8 +107,8 @@ export interface CollaborationState {
 }
 
 /** The artifact published as the corrected replacement of `id`, if any. */
-export function artifactSuccessor(state: CollaborationState, id: string): ArtifactRecord | undefined {
-  return state.artifacts.find((a) => a.supersedes === id && a.id !== id);
+export function artifactSuccessor(artifacts: ArtifactRecord[], id: string): ArtifactRecord | undefined {
+  return artifacts.find((a) => a.supersedes === id && a.id !== id);
 }
 
 /** Pure projection. Retains all evidence/reviews; artifacts expose their latest revision. */

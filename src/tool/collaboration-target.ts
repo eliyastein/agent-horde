@@ -25,7 +25,7 @@ export function successorTarget(state: CollaborationState, findings: RunFindingL
     if (seen.has(target)) throw new Error("horde: cyclic supersession");
     seen.add(target);
     const finding = /^F\d+$/.test(target) ? findings.find((f) => `F${f.id}` === target) : undefined;
-    const next = finding?.supersededBy !== undefined ? `F${finding.supersededBy}` : /^A\d+$/.test(target) ? artifactSuccessor(state, target)?.id : undefined;
+    const next = finding?.supersededBy !== undefined ? `F${finding.supersededBy}` : /^A\d+$/.test(target) ? artifactSuccessor(state.artifacts, target)?.id : undefined;
     if (next === undefined) return target;
     target = next;
   }
@@ -46,7 +46,7 @@ export function targetInfo(ctx: EventContext, state: CollaborationState, target:
   }
   if (/^A\d+$/.test(target)) {
     const a = state.artifacts.find((entry) => entry.id === target);
-    const successor = a && artifactSuccessor(state, a.id);
+    const successor = a && artifactSuccessor(state.artifacts, a.id);
     if (successor) throw new Error(`horde: ${target} was superseded by ${successor.id}`);
     if (a) return { owner: a.owner, revision: a.hash };
   }

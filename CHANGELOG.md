@@ -11,11 +11,17 @@ post-mortem (#209).
 
 - An artifact can be replaced with a corrected version: a new artifact published with
   `supersedes: N` replaces A#N, as `supersedes: F#` does for findings, and any member may publish
-  it (#216). The replaced artifact stops counting as an output and refuses new messages, reviews
-  and republishes. A dependency on it is reported as superseded. At wind-down, a blocking request
-  on a replaced finding or artifact now resolves once someone other than the replacement's owner
-  has reviewed the replacement without refuting it. Before, such a request stayed an acceptance
+  it (#216). A byte-identical replacement is refused. The replaced artifact stops counting as an
+  output and refuses new messages, reviews and republishes. A dependency on it is reported as
+  superseded, and an answer citing it is withdrawn like one citing a superseded finding. At
+  wind-down, a blocking request on a replaced finding or artifact now resolves once the
+  replacement has a full-scope supporting review. Before, such a request stayed an acceptance
   issue whenever its requester had exited, even after the replacement was reviewed.
+- The wind-down rule that resolves a blocking request on a revised or replaced target now needs a
+  full-scope `supports` review of the current revision, counts only each reviewer's latest review,
+  and resolves nothing while any latest review refutes it. Reviews by the owners of the original
+  target and of any replacement do not count. Before, any non-refuting review by someone other
+  than the current owner resolved it, including a partial one (#216).
 - `confirm-solved` counts a confirmation for the cited findings and artifacts its member did not
   write, and validates the proposal once the confirmations of its revision together cover every
   cited item (#189). A member who wrote any cited item used to be refused outright, so a run where
@@ -45,6 +51,9 @@ post-mortem (#209).
   phase, so the parent never asked a validator and the answer ended `solved-unvalidated`. The
   proposal now stays pending until discovery ends, and the repair phase asks the member whose
   confirmation covers the most of it (#189).
+- A rejected assignment from the scheduler after discovery no longer fails the run. The repair
+  phase reports the error and carries on, and the run still writes its deliverable. A review
+  assigned to a replaced artifact aborted a run this way (#216).
 - Members and the post-mortem and deliverable helpers are started with the parent pi's own
   extension flags (`-ne`/`--no-extensions` and each `-e`/`--extension` value: a local path made
   absolute as pi resolves it, a package source such as `npm:` or `git:` unchanged). They

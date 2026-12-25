@@ -1,14 +1,14 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
-import { artifactAccepted, artifactLimits, artifactSuccessor, blockingMessages, collaborationState, neverDelivered, openMessages, partialArtifactReviews } from "./ledger/collaboration.js";
-import type { ArtifactRecord, CollaborationState, OperatorMessage, PeerMessage } from "./ledger/collaboration.js";
+import { artifactAccepted, artifactLimits, artifactSuccessor, blockingMessages, collaborationState, hasUncheckedScope, neverDelivered, openMessages, partialArtifactReviews } from "./ledger/collaboration.js";
+import type { ArtifactRecord, CollaborationState, OperatorMessage, PeerMessage, ReviewRecord } from "./ledger/collaboration.js";
 import { readEvents } from "./ledger/events.js";
 import type { HordeEvent } from "./ledger/events.js";
 import { oneLine } from "./format.js";
 import { carriedPartialReviews, findingReviewState, findingRevision, listFindingsForRun } from "./ledger/findings.js";
 import { listIdeas } from "./ledger/ideas.js";
 import { LEDGER_NAMES, writeFileAtomic } from "./ledger/files.js";
-import { currentTarget, hashText, successorTarget, targetInfo } from "./tool/collaboration-target.js";
+import { currentTarget, hashText, targetInfo } from "./tool/collaboration-target.js";
 import { missingResourcePaths } from "./citation-paths.js";
 import { recordEvent } from "./ledger/events.js";
 
@@ -142,7 +142,7 @@ export function loadCollaborationReport(hordeDir: string, runId: string, termina
   const limits: string[] = [];
   for (const artifact of state.artifacts) {
     // A replaced artifact is history, like a superseded finding: its successor carries acceptance.
-    const successor = artifactSuccessor(state, artifact.id);
+    const successor = artifactSuccessor(state.artifacts, artifact.id);
     if (successor) {
       notes.push(`${artifact.id}@${artifact.hash.slice(0, 12)} superseded by ${successor.id}; not a recommended output, and its requests resolve against ${successor.id}`);
       continue;
@@ -262,10 +262,28 @@ function blockerTargetInfo(state: CollaborationState, findings: RunFindings, tar
 
 type RunFindings = ReturnType<typeof listFindingsForRun>;
 
+/** Every target from `target` along its supersession chain, the first included. */
+function supersessionChain(state: CollaborationState, findings: RunFindings, target: string): string[] {
+  const chain = [target];
+  for (;;) {
+    const next = nextInChain(state, findings, chain.at(-1) ?? target);
+    if (next === undefined || chain.includes(next)) return chain;
+    chain.push(next);
+  }
+}
+
+function nextInChain(state: CollaborationState, findings: RunFindings, target: string): string | undefined {
+  const finding = findings.find((f) => `F${f.id}` === target);
+  if (finding?.supersededBy !== undefined) return `F${finding.supersededBy}`;
+  return artifactSuccessor(state.artifacts, target)?.id;
+}
+
 /**
  * Where a blocking message's target stands against the revision the message was raised on:
- * unchanged (or unknown), revised, or replaced by a superseding finding or artifact, with the
- * reviews of the current revision by someone other than its owner that do not refute it.
+ * unchanged (or unknown), revised, or replaced by a superseding finding or artifact. `reviews`
+ * are the full-scope supporting reviews that settle the change: each reviewer's latest review of
+ * the current revision, by nobody who owns a target in the chain, and none if any latest review
+ * refutes it. Only a full check by someone with no stake in the work stands in for the requester.
  */
 function blockerRevisionState(
   state: CollaborationState,
@@ -273,14 +291,19 @@ function blockerRevisionState(
   m: { target: string; revision?: string | undefined },
 ): { target: string; current: string; reviews: string[] } | undefined {
   if (!/^[FA]\d+$/.test(m.target)) return undefined;
-  const target = successorTarget(state, findings, m.target);
+  const chain = supersessionChain(state, findings, m.target);
+  const target = chain.at(-1) ?? m.target;
   const info = blockerTargetInfo(state, findings, target);
-  if (info === undefined) return undefined;
-  if (target === m.target && (m.revision === undefined || info.revision === m.revision)) return undefined;
-  const reviews = state.reviews
-    .filter((r) => r.target === target && r.revision === info.revision && r.actor !== info.owner && r.verdict !== "refutes")
-    .map((r) => r.id);
-  return { target, current: info.revision, reviews };
+  if (info === undefined || info.revision === m.revision) return undefined;
+  if (target === m.target && m.revision === undefined) return undefined;
+  const owners = new Set(chain.map((t) => blockerTargetInfo(state, findings, t)?.owner));
+  const latest = new Map<string, ReviewRecord>();
+  for (const r of state.reviews) if (r.target === target && r.revision === info.revision) latest.set(r.actor, r);
+  const reviews = [...latest.values()].filter((r) => !owners.has(r.actor));
+  const settles = reviews.every((r) => r.verdict !== "refutes")
+    ? reviews.filter((r) => r.verdict === "supports" && !hasUncheckedScope(r.unchecked)).map((r) => r.id)
+    : [];
+  return { target, current: info.revision, reviews: settles };
 }
 
 /** How a blocking message's target changed: revised in place, or replaced by its successor. */
