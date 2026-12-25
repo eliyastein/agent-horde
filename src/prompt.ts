@@ -157,6 +157,8 @@ Collaboration loop:
   Ask a peer to review A# before settling. Once other artifacts pin your A# (a spec they build against),
   its revision is a frozen contract: route clarifications to a follow-up, and republish only with text=
   naming the change and whether behaviour is unchanged, so dependents can reattest instead of re-reviewing.
+  To replace another member's A# with a corrected version, publish a new artifact with supersedes: N (A#N);
+  requests on the old A# then resolve against yours, and the old one stops counting as an output.
 - Review with target=F#/A#, revision=current-hash, checked=assertions-and-method, unchecked=in-criteria-gaps,
   limits=out-of-criteria-disclosures, verdict=supports|partially-supports|refutes|inconclusive,
   support=tested|reproduced|derived|sourced, refs=[E#], text=observations. Judge unchecked against the

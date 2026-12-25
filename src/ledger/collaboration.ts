@@ -62,6 +62,8 @@ export interface ArtifactRecord {
   changeNote?: string;
   /** Projected from the publishing event; absent in hand-built records. */
   publishedAt?: string;
+  /** The A# this artifact replaces as a corrected version; set when it is first published. */
+  supersedes?: string;
 }
 export interface ReviewRecord {
   id: string;
@@ -102,6 +104,11 @@ export interface CollaborationState {
   artifacts: ArtifactRecord[];
   reviews: ReviewRecord[];
   resources: ResourceContract[];
+}
+
+/** The artifact published as the corrected replacement of `id`, if any. */
+export function artifactSuccessor(state: CollaborationState, id: string): ArtifactRecord | undefined {
+  return state.artifacts.find((a) => a.supersedes === id && a.id !== id);
 }
 
 /** Pure projection. Retains all evidence/reviews; artifacts expose their latest revision. */

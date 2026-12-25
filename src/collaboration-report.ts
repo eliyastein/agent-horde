@@ -1,6 +1,6 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
-import { artifactAccepted, artifactLimits, blockingMessages, collaborationState, neverDelivered, openMessages, partialArtifactReviews } from "./ledger/collaboration.js";
+import { artifactAccepted, artifactLimits, artifactSuccessor, blockingMessages, collaborationState, neverDelivered, openMessages, partialArtifactReviews } from "./ledger/collaboration.js";
 import type { ArtifactRecord, CollaborationState, OperatorMessage, PeerMessage } from "./ledger/collaboration.js";
 import { readEvents } from "./ledger/events.js";
 import type { HordeEvent } from "./ledger/events.js";
@@ -8,7 +8,7 @@ import { oneLine } from "./format.js";
 import { carriedPartialReviews, findingReviewState, findingRevision, listFindingsForRun } from "./ledger/findings.js";
 import { listIdeas } from "./ledger/ideas.js";
 import { LEDGER_NAMES, writeFileAtomic } from "./ledger/files.js";
-import { currentTarget, hashText, targetInfo } from "./tool/collaboration-target.js";
+import { currentTarget, hashText, successorTarget, targetInfo } from "./tool/collaboration-target.js";
 import { missingResourcePaths } from "./citation-paths.js";
 import { recordEvent } from "./ledger/events.js";
 
@@ -132,7 +132,7 @@ export function loadCollaborationReport(hordeDir: string, runId: string, termina
   const awaiting = (m: PeerMessage): string => {
     const revised = blockerRevisionState(state, runFindings, m);
     if (!revised || revised.reviews.length > 0) return "";
-    return `; ${m.target} was revised to @${revised.current.slice(0, 12)} after it was raised and that revision has no independent review (fixed, awaiting reattestation)`;
+    return `; ${changeText(m, revised)} after it was raised and that revision has no independent review (fixed, awaiting reattestation)`;
   };
   const issues = blockers
     .filter((m) => !excused.has(m.id))
@@ -141,6 +141,12 @@ export function loadCollaborationReport(hordeDir: string, runId: string, termina
   const acceptedArtifacts: string[] = [];
   const limits: string[] = [];
   for (const artifact of state.artifacts) {
+    // A replaced artifact is history, like a superseded finding: its successor carries acceptance.
+    const successor = artifactSuccessor(state, artifact.id);
+    if (successor) {
+      notes.push(`${artifact.id}@${artifact.hash.slice(0, 12)} superseded by ${successor.id}; not a recommended output, and its requests resolve against ${successor.id}`);
+      continue;
+    }
     const problem = artifactProblem(rc, artifact);
     if (problem) {
       issues.push(`${artifact.id}@${artifact.hash}: ${problem}; exclude from recommended ${artifact.kind === "document" ? "document" : "runnable"} outputs`);
@@ -246,32 +252,41 @@ function coverageLine(c: CoverageCounts, total: number): string {
   return `Finding review coverage: ${c.full} full-scope, ${c.limited} limited/inconclusive, ${c.unreviewed} unreviewed, ${c.disputed} disputed, ${c.legacy} legacy-only, ${c.superseded} superseded (of ${total})`;
 }
 
-/** The current revision of a blocking message's target (an F# finding or an A# artifact), if known. */
-function blockerTargetRevision(state: CollaborationState, findings: RunFindings, target: string): string | undefined {
+/** The current revision and owner of an F# finding or an A# artifact, if known. */
+function blockerTargetInfo(state: CollaborationState, findings: RunFindings, target: string): { revision: string; owner: string } | undefined {
   const finding = findings.find((f) => `F${f.id}` === target);
-  if (finding) return findingRevision(finding);
-  return state.artifacts.find((a) => a.id === target)?.hash;
+  if (finding) return { revision: findingRevision(finding), owner: finding.author };
+  const artifact = state.artifacts.find((a) => a.id === target);
+  return artifact ? { revision: artifact.hash, owner: artifact.owner } : undefined;
 }
 
 type RunFindings = ReturnType<typeof listFindingsForRun>;
 
 /**
  * Where a blocking message's target stands against the revision the message was raised on:
- * unchanged (or unknown), or revised, with the non-owner reviews of the revised revision that do
- * not refute it.
+ * unchanged (or unknown), revised, or replaced by a superseding finding or artifact, with the
+ * reviews of the current revision by someone other than its owner that do not refute it.
  */
 function blockerRevisionState(
   state: CollaborationState,
   findings: RunFindings,
   m: { target: string; revision?: string | undefined },
-): { current: string; reviews: string[] } | undefined {
-  const current = blockerTargetRevision(state, findings, m.target);
-  if (m.revision === undefined || current === undefined || current === m.revision) return undefined;
-  const owner = findings.find((f) => `F${f.id}` === m.target)?.author ?? state.artifacts.find((a) => a.id === m.target)?.owner;
+): { target: string; current: string; reviews: string[] } | undefined {
+  if (!/^[FA]\d+$/.test(m.target)) return undefined;
+  const target = successorTarget(state, findings, m.target);
+  const info = blockerTargetInfo(state, findings, target);
+  if (info === undefined) return undefined;
+  if (target === m.target && (m.revision === undefined || info.revision === m.revision)) return undefined;
   const reviews = state.reviews
-    .filter((r) => r.target === m.target && r.revision === current && r.actor !== owner && r.verdict !== "refutes")
+    .filter((r) => r.target === target && r.revision === info.revision && r.actor !== info.owner && r.verdict !== "refutes")
     .map((r) => r.id);
-  return { current, reviews };
+  return { target, current: info.revision, reviews };
+}
+
+/** How a blocking message's target changed: revised in place, or replaced by its successor. */
+function changeText(m: { target: string }, revised: { target: string; current: string }): string {
+  const at = `@${revised.current.slice(0, 12)}`;
+  return revised.target === m.target ? `${m.target} was revised to ${at}` : `${m.target} was superseded by ${revised.target} (${at})`;
 }
 
 /**
@@ -292,7 +307,7 @@ export async function clearOrphanedBlockers(hordeDir: string, runId: string): Pr
     if (!m.blocking || m.state === "resolved") continue;
     const revised = blockerRevisionState(state, findings, m);
     if (revised && revised.reviews.length > 0) {
-      clearances.push({ id: m.id, refs: [], text: `auto-resolved at wind-down: ${m.target} was revised to @${revised.current.slice(0, 12)} after the ${m.kind} was raised and ${revised.reviews.join(", ")} reviewed that revision, so the requested change is taken as made` });
+      clearances.push({ id: m.id, refs: [], text: `auto-resolved at wind-down: ${changeText(m, revised)} after the ${m.kind} was raised and ${revised.reviews.join(", ")} reviewed that revision, so the requested change is taken as made` });
     }
   }
   if (clearances.length === 0) return 0;

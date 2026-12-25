@@ -9,6 +9,13 @@ post-mortem (#209).
 
 ### Changed
 
+- An artifact can be replaced with a corrected version: a new artifact published with
+  `supersedes: N` replaces A#N, as `supersedes: F#` does for findings, and any member may publish
+  it (#216). The replaced artifact stops counting as an output and refuses new messages, reviews
+  and republishes. A dependency on it is reported as superseded. At wind-down, a blocking request
+  on a replaced finding or artifact now resolves once someone other than the replacement's owner
+  has reviewed the replacement without refuting it. Before, such a request stayed an acceptance
+  issue whenever its requester had exited, even after the replacement was reviewed.
 - `confirm-solved` counts a confirmation for the cited findings and artifacts its member did not
   write, and validates the proposal once the confirmations of its revision together cover every
   cited item (#189). A member who wrote any cited item used to be refused outright, so a run where

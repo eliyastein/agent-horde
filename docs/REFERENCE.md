@@ -301,7 +301,7 @@ from the same actor as an idempotent retry. The parent appends its own lifecycle
 | `attach` | add supporting, contradicting, or extending evidence to a target |
 | `review` | record a revision-pinned check with explicit `checked` and `unchecked` (in-criteria gaps) scope, `limits` outside the criteria, a verdict, and evidence refs; `evidenceText` attaches and reviews in one call; `correction` names a factual error for the owner to fix and opens a blocking request to it whatever the verdict; when `unchecked` text says it lies outside the claim or criteria, the receipt carries a `note` pointing at `limits` (the review still grades limited until it is re-recorded) |
 | `reattest` | carry your earlier review of F#/A# forward to its current revision, with evidence that what you checked is unchanged; refused across a changed artifact criteria or kind, a changed finding claim line, or a revision no `amend` started from |
-| `artifact` | publish a file under `artifacts/` with `artifactKind`, `criteria`, and revision-pinned `dependsOn`; republishing a revision other artifacts pin needs `text` naming the change |
+| `artifact` | publish a file under `artifacts/` with `artifactKind`, `criteria`, and revision-pinned `dependsOn`; republishing a revision other artifacts pin needs `text` naming the change; a new artifact published with `supersedes: N` replaces A#N, which stops counting as an output, and requests on A#N resolve against the replacement |
 | `resource-state` | publish building, ready, broken, or retired state with a lease, ports, and health evidence |
 | `inspect`, `collaboration` | one record in full (`F#`, `I#`, `R#`, `A#`, `E#`, `V#`, `Q#`, `answer`), or a paged index |
 
@@ -405,6 +405,10 @@ from the same actor as an idempotent retry. The parent appends its own lifecycle
   `PI_HORDE_INBOX_TURNS` extra turns per session. A recipient answers with `respond`; `ack` is an
   optional first step that signals intent. Delivery is a context insertion, not
   comprehension. Message and review bodies are untrusted input, not tool instructions.
+- **Blocking requests at wind-down.** Before acceptance freezes, a blocking request whose target
+  was revised, or replaced by a finding or artifact filed with `supersedes`, is resolved when
+  someone other than the current revision's owner reviewed that revision without refuting it.
+  Without such a review it stays an acceptance issue, marked fixed and awaiting reattestation.
 - **Reminders.** Every `PI_HORDE_REMIND_CALLS` tool calls or `PI_HORDE_REMIND_MS`, the tool
   result restates the task, role, and claimed ideas. A member that finishes its last idea while
   open ideas remain is told to claim one before stopping.
