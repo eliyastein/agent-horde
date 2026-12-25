@@ -56,6 +56,14 @@ post-mortem (#209).
   so such a review stays limited until it is re-recorded with the disclosure in `limits` (#207
   item 1, #209).
 
+- Filing a finding now notes two kinds of metadata the evidence does not support (#208). A
+  `deltaOf` finding that shares no identifier and no claim-line word with the finding it extends
+  is told that a delta adds evidence for the same claim, and to refile a different subject as its
+  own finding. A finding filed `support=tested` or `reproduced` whose text says the work was
+  offline, a source reading or not re-run is told what the label means and to amend it to
+  `derived` or `sourced`. Both are still recorded. The member task text defines the two labels
+  and `deltaOf` the same way.
+
 ### Fixed
 
 - An unvalidated SOLVED proposal made after every other member exited no longer commits at once

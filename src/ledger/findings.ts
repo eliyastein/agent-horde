@@ -7,7 +7,7 @@ import { RUN_HEADING } from "./board.js";
 import { registerConcern } from "./concerns.js";
 import { appendEntry, hordePaths, neutralizeHeadings, requireConclusion, requireText, writeFileAtomic } from "./files.js";
 import { withHordeLock } from "./lock.js";
-import { bestTextMatch, factAnchors, stripLeadingId } from "./text-match.js";
+import { bestTextMatch, factAnchors, salientTokens, stripLeadingId } from "./text-match.js";
 
 export async function postFinding(
   hordeDir: string,
@@ -278,6 +278,38 @@ interface AddFindingResult {
   concernAdvisory?: string | undefined;
   /** A finding under a different concern cites the same strong entities: advisory. */
   overlapAdvisory?: string | undefined;
+  /** A delta that shares no identifier or term with the finding it extends: advisory. */
+  deltaAdvisory?: string | undefined;
+}
+
+/**
+ * Salient words of a text with its strong entities cut out first, so two different hosts under
+ * one domain (`portal.example.com`, `files.example.org`) do not count as sharing "example".
+ */
+function wordsOutsideAnchors(text: string): Set<string> {
+  let prose = text.toLowerCase();
+  for (const anchor of factAnchors(text)) prose = prose.split(anchor).join(" ");
+  return salientTokens(prose);
+}
+
+/**
+ * The advisory for a delta that shares nothing with its parent: no strong entity (host, path,
+ * hash, id) and no salient word of the parent's claim line. A delta files under the parent's
+ * concern and skips the duplicate and concern checks, so unrelated results attached this way end
+ * up reported as one finding (#208). The finding is still recorded: shared wording cannot prove a
+ * delta is on the same claim, but sharing nothing is worth a line while the member can refile.
+ */
+export function deltaAdvisoryFor(draft: FindingDraft, parent: FindingEntry | undefined): string | undefined {
+  if (!parent) return undefined;
+  const parentAnchors = factAnchors(parent.body);
+  if ([...factAnchors(draft.body)].some((anchor) => parentAnchors.has(anchor))) return undefined;
+  const claimWords = wordsOutsideAnchors(parent.title);
+  if ([...wordsOutsideAnchors(draft.body)].some((word) => claimWords.has(word))) return undefined;
+  return (
+    `this shares no identifier or term with F${parent.id} ("${oneLine(parent.title, 100)}"). deltaOf adds evidence ` +
+    `for the same claim, and the report folds a delta into its parent. If this is a different subject, refile it ` +
+    `as its own finding with supersedes naming this one`
+  );
 }
 
 /** Two strong entities in common is enough signal that two findings may be the same subject. */
@@ -313,7 +345,7 @@ export function overlapAdvisoryFor(draft: FindingDraft, scoped: FindingEntry[]):
 }
 
 /** What a new finding is checked and filed with. */
-interface FindingDraft {
+export interface FindingDraft {
   runId: string;
   author: string;
   body: string;
@@ -484,7 +516,8 @@ export async function addFinding(
     if (duplicate) return corroborate(findingsPath, content, duplicate, author);
     const overlapAdvisory =
       meta.deltaOf === undefined && meta.supersedes === undefined ? overlapAdvisoryFor(draft, scoped) : undefined;
-    return { ...appendFinding(findingsPath, content, all, draft), concernAdvisory, overlapAdvisory };
+    const deltaAdvisory = meta.deltaOf === undefined ? undefined : deltaAdvisoryFor(draft, scoped.find((entry) => entry.id === meta.deltaOf));
+    return { ...appendFinding(findingsPath, content, all, draft), concernAdvisory, overlapAdvisory, deltaAdvisory };
   });
 }
 
