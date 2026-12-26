@@ -59,6 +59,11 @@ export function artifactRefPaths(ref: string): string[] {
   return items.split(",").map((item) => item.trim()).filter(Boolean).map((item) => `${head}${item}${tail}`);
 }
 
+/** A finding body without the `Amended HH:MM:SS by member-N: reason` lines its amendments appended. */
+export function withoutAmendNotes(body: string): string {
+  return body.split("\n").filter((line) => !/^Amended \d{2}:\d{2}:\d{2} by \S+: /.test(line)).join("\n");
+}
+
 export function resourceCitations(text: string): number[] {
   // Exclude run ids embedded in paths such as .horde/runs/R1/artifacts/poc.py.
   return [...text.matchAll(/(?<![/A-Za-z0-9_-])R(\d+)\b/g)].map((match) => Number(match[1]));
@@ -141,7 +146,9 @@ export function reportConsistencyWarnings(
     if (!finding.concern) warnings.add(`F${finding.id} has no concern metadata; cluster placement is heuristic`);
     if (!finding.support) warnings.add(`F${finding.id} has no support label`);
     const refs = artifactReferences(finding.body);
-    const cited = resourceCitations(finding.body);
+    // An amendment note quotes what it removed ("Remove unregistered R139 token"), so only the
+    // finding's own text is scanned for resource ids (#232).
+    const cited = resourceCitations(withoutAmendNotes(finding.body));
     if (refs.length > 0 && cited.length === 0) {
       try { validateFindingResourceCitations(run.hordeDir, run.id, finding.body); }
       catch { warnings.add(`F${finding.id} cites an artifact without an R# resource or matching published A#`); }
@@ -397,7 +404,10 @@ export function generatedArtifactWarnings(
         "without saying so in the citing paragraph",
     );
   }
-  warnings.push(...executionClaimWarnings(label, text));
+  // A run whose findings are all read or derived executed nothing, so a deliverable saying so
+  // states the method; the check is for runs where something was run (#232).
+  const executed = findings.length === 0 || findings.some((finding) => finding.support === "tested" || finding.support === "reproduced");
+  if (executed) warnings.push(...executionClaimWarnings(label, text));
   warnings.push(...reviewCitationWarnings(label, text, findings, state));
   return [...new Set(warnings)];
 }
