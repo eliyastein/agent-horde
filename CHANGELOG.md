@@ -107,6 +107,27 @@ post-mortem (#209).
 
 ### Fixed
 
+- A deliverable or post-mortem helper that fails is recorded as failed (#232). Its `phase-end`
+  event carries `written: false` and the failure in `error`, and REPORT.md says
+  `deliverable: not written (...)`. Before, the failure line counted as the document: the event
+  said `written: true` and the report pointed at a "merged task deliverable" that held one line
+  of error text.
+- A helper's timeout grows with what was inlined for it: the 5 minute base covers 100,000
+  characters and scales in proportion past that (#232). A deliverable over two runs' ledgers
+  timed out at the flat five minutes. `PI_HORDE_POSTMORTEM_MS` still sets a flat value.
+- A finding whose only current reviews are `inconclusive` is no longer counted in REPORT.md's
+  "independent scoped review coverage", and its acceptance line reads "reviewed inconclusively"
+  in place of "independently reviewed with limitations" (#232). Four wind-down reviews in one
+  run said nothing had been checked and were reported as independent review.
+- Report checks no longer read prose as ids, paths or execution claims (#232): an id quoted by
+  a finding's amendment note ("Remove unregistered R139 token") is not a resource citation;
+  `ads.txt`, `app-ads.txt`, `sellers.json`, `robots.txt`, `security.txt` and `sitemap.xml`
+  named bare are not checked as local files; a path cut off by a resource note's length cap is
+  not checked; and the "asserts a step was not executed" warning is skipped when no finding of
+  the run is `tested` or `reproduced`.
+- Publishing a file you already published, without `target=`, is refused with the call that
+  revises it (`target=A# revision=<hash>`) (#232). Before, it created a second artifact id for
+  the same file, and a peer's blocking challenge landed on the duplicate.
 - A deliverable with objectively wrong citations (an unknown R#, or a V# that reviews another
   target or an earlier revision) goes back to the synthesis member once, with each one named, to
   cite the right review or reword the sentence. Before, finalize struck them and left

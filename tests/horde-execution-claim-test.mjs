@@ -64,4 +64,39 @@ assert.equal(
   "a label in an earlier paragraph does not clear a later unlabeled claim",
 );
 
+// ---- #232: a run whose findings were all read or derived executed nothing --------------------
+{
+  const claim = "This is desk research: the collection step was not executed and no mechanism was run.";
+  const withFindings = (supports) =>
+    citations.generatedArtifactWarnings({ cwd, runDir }, "DELIVERABLE.md", claim, [], supports.map((support, n) => ({ id: n + 1, support, body: "", title: "t" })))
+      .filter((w) => w.includes("not executed"));
+  assert.equal(flagged(claim).length, 1, "the fixture sentence is one the check flags");
+  assert.deepEqual(withFindings(["sourced", "derived"]), [], "with only sourced and derived findings the sentence states the method");
+  assert.equal(withFindings(["sourced", "tested"]).length, 1, "one executed finding and the check applies again");
+  assert.equal(withFindings(["reproduced"]).length, 1);
+}
+
+// ---- #232: web-convention file names are not existence-checked ----------------------------------
+{
+  const paths = await jiti.import("../src/citation-paths.ts");
+  assert.deepEqual(paths.citedDataFiles("The site serves no ads.txt, app-ads.txt or sellers.json; robots.txt and sitemap.xml return 404."), []);
+  assert.deepEqual(paths.citedDataFiles("See capture.json and `notes.txt`; ads.txt was absent."), ["notes.txt", "capture.json"], "ordinary data files are still checked");
+  assert.deepEqual(paths.citedDataFiles("Saved under artifacts/ads.txt for the record."), ["artifacts/ads.txt"], "a path to such a file under a run root is still checked");
+  assert.deepEqual(paths.citedDataFiles("pack at artifacts/evidence-nuviad-oxil… origin=1"), [], "a path cut by the note's length cap is not checked");
+  assert.deepEqual(paths.citedDataFiles("pack at artifacts/evidence-nuviad.md, then more…"), ["artifacts/evidence-nuviad.md"], "a whole path earlier in a cut note still is");
+}
+
+// ---- #232: an amendment note's quoted ids are not citations -------------------------------------
+{
+  const body = "Report 139 names the investor.\nAmended 23:11:55 by member-2: Remove unregistered R139 token; cite Report 139 by name";
+  assert.deepEqual(citations.resourceCitations(body), [139], "the raw body still contains the token");
+  assert.deepEqual(citations.resourceCitations(citations.withoutAmendNotes(body)), [], "the note line is dropped before the scan");
+  assert.deepEqual(citations.resourceCitations(citations.withoutAmendNotes("Uses R4 for the quotes.\nAmended 10:00:00 by member-1: typo")), [4], "a citation in the finding's own text is kept");
+  assert.equal(citations.withoutAmendNotes("Amended and extended R7 in prose."), "Amended and extended R7 in prose.", "only the note format is dropped");
+  const finding = (text) => ({ id: 124, title: "t", body: text, concern: "c", support: "sourced" });
+  const missing = (text) => citations.reportConsistencyWarnings({ cwd, runDir, hordeDir: cwd }, [finding(text)], [], []).filter((w) => w.includes("missing resource"));
+  assert.deepEqual(missing(body), [], "the report does not flag an id quoted by an amendment note");
+  assert.deepEqual(missing("Quotes are in R139."), ["F124 cites missing resource R139"], "a citation in the finding's text is still flagged");
+}
+
 console.log("PASS: horde-execution-claim-test");

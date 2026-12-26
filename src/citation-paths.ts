@@ -16,6 +16,12 @@ export const FILE_EXT =
 const DATA_EXT =
   /\.(?:tsv|csv|json|jsonl|ndjson|md|txt|out|log|ya?ml|xml|har|pcap|db|sqlite|pdf|png|jpe?g|gif|svg)$/i;
 
+/**
+ * Bare names of web conventions. Prose such as "no ads.txt or sellers.json entry" names the kind
+ * of file a site publishes, not a file of the run, so it is not existence-checked (#232).
+ */
+const WEB_CONVENTION = /^(?:app-)?ads\.txt$|^sellers\.json$|^robots\.txt$|^security\.txt$|^sitemap\.xml$/i;
+
 /** Path roots that are worth checking even without a file extension. */
 const RUN_ROOT = /^(?:\.horde|\.tmp|runs|artifacts)(?:[/-]|$)/;
 
@@ -55,12 +61,15 @@ export function citedDataFiles(source: string): string[] {
     // A brace expansion (`member-{1..6}/`) or a shell variable (`$RUN`) is not a
     // literal file to existence-check; the match is a truncated glob prefix.
     if (followedBy.startsWith("{")) return;
+    // A note cut at its length cap ends in an ellipsis: the token before it is part of a path.
+    if (followedBy === "…") return;
     const ref = raw.replace(/[.,;:]+$/, "").replace(/^\.\//, "");
     if (ref === "") return;
     if (ref.startsWith("/") || /^[a-z][a-z0-9+.-]*:\/\//i.test(ref)) return;
     if (/[{}*$]/.test(ref)) return;
     if (PATH_TEMPLATE.test(ref)) return;
     if (HOST_PATH.test(ref)) return;
+    if (WEB_CONVENTION.test(ref)) return;
     const isRooted = RUN_ROOT.test(ref);
     // Under a run root, any extension is a member artifact worth checking. Off a
     // run root, only a data-file extension is; a bare or non-rooted source path is

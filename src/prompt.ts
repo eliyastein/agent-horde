@@ -4,7 +4,7 @@ import type { BoardEntry } from "./ledger/board.js";
 import type { ClaimEntry } from "./ledger/claims.js";
 import type { FindingCluster } from "./ledger/clusters.js";
 import type { FactEntry } from "./ledger/facts.js";
-import { findingReviewState } from "./ledger/findings.js";
+import { findingReviewState, onlyInconclusive } from "./ledger/findings.js";
 import type { FindingEntry } from "./ledger/findings.js";
 import { hasUncheckedScope } from "./ledger/collaboration.js";
 import type { PeerMessage, ReviewRecord } from "./ledger/collaboration.js";
@@ -805,6 +805,8 @@ export interface RunReportInput extends RunSummaryInput {
   facts: FactEntry[];
   /** Merged deliverable markdown when one was generated; REPORT.md points at it. */
   deliverable?: string | undefined;
+  /** The deliverable helper failed with this line; `deliverable` is then not a deliverable. */
+  deliverableError?: string | undefined;
   /** Shared resources claimed during the run, with the non-owners whose records cite each one. */
   resources?: ReportResource[] | undefined;
   /** Members credited with validating the proposal, and those who confirmed it after that. */
@@ -861,7 +863,9 @@ function artifactDiagnosis(input: RunReportInput): string[] {
   const lines: string[] = [];
   if (input.acceptance) lines.push(`- acceptance: ${input.acceptance}; see ACCEPTANCE.md and COLLABORATION.md`);
   if (input.snapshotHash) lines.push(`- snapshot: ${input.snapshotHash}`);
-  if (input.deliverable) {
+  if (input.deliverableError) {
+    lines.push(`- deliverable: not written (${input.deliverableError})`);
+  } else if (input.deliverable) {
     lines.push("- deliverable: DELIVERABLE.md (merged task deliverable in this run directory)");
   }
   if (input.resources && input.resources.length > 0) {
@@ -921,7 +925,11 @@ function findingDiagnosis(input: RunReportInput): string[] {
   const checks = input.findings.map((f) => ({ id: f.id, ...findingReviewState(f, input.scopedReviews, input.reviewMessages) })).filter((c) => c.status !== "superseded");
   const scoped = checks.flatMap((c) => c.reviews);
   const count = (status: string) => checks.filter((c) => c.status === status).length;
-  lines.push(`- independent scoped review coverage: ${checks.filter((c) => c.reviews.length).length} of ${checks.length} current findings`);
+  const inconclusive = checks.filter((c) => onlyInconclusive(c.reviews)).length;
+  lines.push(
+    `- independent scoped review coverage: ${checks.filter((c) => c.reviews.length).length - inconclusive} of ${checks.length} current findings` +
+      (inconclusive > 0 ? `; ${inconclusive} more ${inconclusive === 1 ? "has" : "have"} only an inconclusive review` : ""),
+  );
   lines.push(`- review status: ${count("full")} full-scope supported; ${count("limited")} limited/inconclusive; ${count("disputed")} disputed; ${count("unreviewed")} unreviewed; ${count("legacy")} legacy-only`);
   lines.push("- full-scope support means coverage of the stated claim, not necessarily runtime reproduction; methods and limitations remain separate.");
   const legacy = input.findings.filter((f) => f.verifiedBy && f.supersededBy === undefined);

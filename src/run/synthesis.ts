@@ -7,8 +7,21 @@ import { parsePlannerOutput } from "./swarm.js";
 import { hordeLabel } from "./types.js";
 import type { HordeRun, HordeState, Swarm } from "./types.js";
 
-/** How long the post-mortem agent may run. */
+/** How long a run helper may run when nothing else sizes it. */
 const POSTMORTEM_TIMEOUT_MS = Number(process.env.PI_HORDE_POSTMORTEM_MS) || 300_000;
+
+/** Inlined characters the base timeout is sized for. */
+const TIMEOUT_CHARS = 100_000;
+
+/**
+ * A run helper's timeout: the base for up to 100k inlined characters, growing in proportion past
+ * that. A deliverable over the ledgers of two runs (about 250k characters) needed more than the
+ * flat five minutes and failed at it (#232). `PI_HORDE_POSTMORTEM_MS` names a flat value.
+ */
+export function helperTimeoutMs(inlinedChars: number): number {
+  if (Number(process.env.PI_HORDE_POSTMORTEM_MS)) return POSTMORTEM_TIMEOUT_MS;
+  return Math.round(POSTMORTEM_TIMEOUT_MS * Math.max(1, inlinedChars / TIMEOUT_CHARS));
+}
 
 /** How long the planner that partitions a task between hordes may run. */
 const PLANNER_TIMEOUT_MS = Number(process.env.PI_HORDE_PLANNER_MS) || 300_000;
@@ -90,7 +103,7 @@ function frozenLedger(run: HordeRun, name: string): string {
  * verbatim chunks and the files left for the read tool because they are past the caps; an absent or
  * empty file is simply dropped.
  */
-export function embedFiles(paths: string[]): { chunks: string[]; readInstead: string[] } {
+export function embedFiles(paths: string[]): { chunks: string[]; readInstead: string[]; chars: number } {
   const chunks: string[] = [];
   const readInstead: string[] = [];
   let total = 0;
@@ -110,7 +123,7 @@ export function embedFiles(paths: string[]): { chunks: string[]; readInstead: st
     total += trimmed.length;
     chunks.push(`===== ${file} =====\n${trimmed}`);
   }
-  return { chunks, readInstead };
+  return { chunks, readInstead, chars: total };
 }
 
 /** A run helper's invocation: frozen ledgers and run files are inlined, the rest left to the read tool. */
@@ -119,7 +132,7 @@ function helperInvocation(
   sessionDir: string,
   systemPrompt: string,
   task: string,
-): { command: string; args: string[] } {
+): { command: string; args: string[]; timeoutMs: number } {
   const ledgerFiles = LEDGER_NAMES.map((name) => frozenLedger(run, name));
   // Point any surviving read-tool reference at the frozen copy, for a ledger too large to inline.
   LEDGER_NAMES.forEach((name, index) => {
@@ -133,7 +146,7 @@ function helperInvocation(
       path.join(run.runDir, `${name}.md`),
     ),
   ];
-  const { chunks, readInstead } = embedFiles(files);
+  const { chunks, readInstead, chars } = embedFiles(files);
   task += `\nThe frozen acceptance snapshot governs: exclude unreviewed, disputed or stale artifacts from recommended runnable outputs. ` +
     "acceptedDocuments establishes document-criteria review only; recommend runnable outputs only from acceptedRunnableArtifacts. Preserve recorded peer confirmation even if acceptance remains incomplete. " +
     "Disclose partial checks and unresolved coverage. Legacy verified labels alone do not establish a full reproduction.";
@@ -143,7 +156,7 @@ function helperInvocation(
   if (chunks.length) {
     task += `\n\nThe files below are included verbatim; do not re-read a file that appears here.\n\n${chunks.join("\n\n")}`;
   }
-  return readOnlyInvocation(path.join(run.runDir, sessionDir), run.model, systemPrompt, task);
+  return { ...readOnlyInvocation(path.join(run.runDir, sessionDir), run.model, systemPrompt, task), timeoutMs: helperTimeoutMs(chars) };
 }
 
 function postmortemTask(run: HordeRun): string {
@@ -257,7 +270,9 @@ export async function runPostmortem(state: HordeState, run: HordeRun): Promise<s
   const controller = new AbortController();
   run.postmortemAbort = controller;
   try {
-    return (await runHelper("post-mortem", invocation, { cwd: run.cwd, signal: controller.signal })).text;
+    const result = await runHelper("post-mortem", invocation, { cwd: run.cwd, signal: controller.signal, timeoutMs: invocation.timeoutMs });
+    run.postmortemError = result.failed ? result.text : undefined;
+    return result.text;
   } finally {
     run.postmortemAbort = undefined;
   }
@@ -275,7 +290,9 @@ export async function runDeliverable(state: HordeState, run: HordeRun): Promise<
   const controller = new AbortController();
   run.deliverableAbort = controller;
   try {
-    return (await runHelper("deliverable", invocation, { cwd: run.cwd, signal: controller.signal })).text;
+    const result = await runHelper("deliverable", invocation, { cwd: run.cwd, signal: controller.signal, timeoutMs: invocation.timeoutMs });
+    run.deliverableError = result.failed ? result.text : undefined;
+    return result.text;
   } finally {
     run.deliverableAbort = undefined;
   }
@@ -318,7 +335,7 @@ export async function correctDeliverable(state: HordeState, run: HordeRun, draft
   run.deliverableAbort = controller;
   try {
     // On a failed pass the draft stands, and the wrong citations are struck from it as before.
-    const result = await runHelper("deliverable correction", invocation, { cwd: run.cwd, signal: controller.signal });
+    const result = await runHelper("deliverable correction", invocation, { cwd: run.cwd, signal: controller.signal, timeoutMs: invocation.timeoutMs });
     return result.failed ? undefined : result.text;
   } finally {
     run.deliverableAbort = undefined;

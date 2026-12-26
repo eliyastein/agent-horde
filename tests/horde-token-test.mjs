@@ -69,7 +69,33 @@ const failed = collaborationState(hordeDir, runId);
 assert.equal(failed.messages.filter((m) => m.target === artifact.id && m.blocking).length, 1);
 assert.ok(failed.evidence.at(-1).hash);
 assert.equal(artifactAccepted(failed, artifact), false);
-const cleanArtifact = (await command("member-1", { action: "artifact", artifactPath: "artifacts/code.txt", criteria: "both controls" })).artifact;
+// #232: publishing the same file again without target= is refused and names the revising call,
+// so one file does not end up under two ids with its reviews split between them.
+await assert.rejects(
+  command("member-1", { action: "artifact", artifactPath: "artifacts/code.txt", criteria: "two controls" }),
+  new RegExp(`you already published artifacts/code\\.txt as ${artifact.id}; to publish its next revision pass target=${artifact.id} revision=${artifact.hash}$`),
+);
+assert.equal(collaborationState(hordeDir, runId).artifacts.length, 1, "the refused call records no artifact");
+fs.writeFileSync(path.join(runDir, "artifacts/code.txt"), "fixture bytes, revised");
+const revised = (await command("member-1", { action: "artifact", target: artifact.id, revision: artifact.hash, artifactPath: "artifacts/code.txt", criteria: "two controls" })).artifact;
+assert.equal(revised.id, artifact.id, "the call the refusal names revises the artifact in place");
+// Another member's file at that path, and the owner's file under another kind, are separate artifacts.
+const other = (await command("member-2", { action: "artifact", artifactPath: "artifacts/code.txt", criteria: "a peer's own contract" })).artifact;
+assert.notEqual(other.id, artifact.id);
+fs.writeFileSync(path.join(runDir, "artifacts/notes.md"), "notes");
+const runnableNotes = (await command("member-1", { action: "artifact", artifactPath: "artifacts/notes.md", criteria: "runs" })).artifact;
+const documentNotes = (await command("member-1", { action: "artifact", artifactPath: "artifacts/notes.md", artifactKind: "document", criteria: "reads" })).artifact;
+assert.notEqual(runnableNotes.id, documentNotes.id, "a different kind is a different acceptance contract");
+// A superseded artifact's path is free again for its owner.
+fs.writeFileSync(path.join(runDir, "artifacts/old.txt"), "old");
+const old = (await command("member-1", { action: "artifact", artifactPath: "artifacts/old.txt", criteria: "old contract" })).artifact;
+fs.writeFileSync(path.join(runDir, "artifacts/new.txt"), "new");
+await command("member-1", { action: "artifact", artifactPath: "artifacts/new.txt", supersedes: Number(old.id.slice(1)), criteria: "new contract" });
+fs.writeFileSync(path.join(runDir, "artifacts/old.txt"), "old, reused");
+assert.ok((await command("member-1", { action: "artifact", artifactPath: "artifacts/old.txt", criteria: "a fresh contract" })).artifact.id !== old.id);
+
+fs.writeFileSync(path.join(runDir, "artifacts/clean.txt"), "fixture bytes");
+const cleanArtifact = (await command("member-1", { action: "artifact", artifactPath: "artifacts/clean.txt", criteria: "both controls" })).artifact;
 await command("member-3", { ...params, target: cleanArtifact.id, revision: cleanArtifact.hash, unchecked: "", requestId: "fully-tested" });
 assert.equal(artifactAccepted(collaborationState(hordeDir, runId), cleanArtifact), true, "atomic full independent review can accept code");
 
