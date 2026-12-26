@@ -71,8 +71,11 @@ export async function spawnOne(
     member,
     run,
     cwd: ctx.cwd,
-    model: ctx.model ? { provider: ctx.model.provider, id: ctx.model.id } : undefined,
-    thinkingLevel: ctx.thinkingLevel,
+    // The run's model and thinking level are fixed at launch. A reset, continuation or repair
+    // session spawned after the parent session switched model must not run on a different one
+    // than the run recorded and its helpers use (#232).
+    model: run.model,
+    thinkingLevel: run.thinkingLevel,
     approve: ctx.isProjectTrusted(),
     signal: controller.signal,
     role: launch.roles[member.index - 1],

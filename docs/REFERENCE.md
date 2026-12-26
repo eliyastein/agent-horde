@@ -27,7 +27,10 @@ every horde. Subcommands and targets tab-complete.
 
 The command returns immediately. A widget above the editor shows each member's status, current
 tool, elapsed time, turns, and resets. Members inherit the parent session's model and thinking
-level and all run concurrently, so pick the count with the provider's throughput in mind. When
+level as they were at launch, for the whole run: a session spawned later (a reset, a continuation,
+a repair attempt) and the deliverable and post-mortem helpers use that same model even if the
+parent session has switched since. All members run concurrently, so pick the count with the
+provider's throughput in mind. When
 the run ends, a report is injected into the parent conversation and the parent is asked to
 synthesize it.
 
