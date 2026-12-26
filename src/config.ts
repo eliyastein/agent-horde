@@ -120,8 +120,11 @@ function buildArgs(config: Record<string, unknown>, file: string, cli: HordeConf
   if (plan.length > 0) Object.assign(args, { plan, planOwners: owners });
   if (models.some((model) => model !== undefined)) args.memberModels = models;
   if (dashboard) args.dashboard = dashboard;
-  if (cli.noVerifier || optionalFlag(config, "noVerifier")) args.noVerifier = true;
-  if (cli.untilStop || optionalFlag(config, "untilStop")) args.untilStop = true;
+  // Read both before the command line's flag can short-circuit them, so a wrong type is still refused.
+  const noVerifier = optionalFlag(config, "noVerifier");
+  const untilStop = optionalFlag(config, "untilStop");
+  if (cli.noVerifier || noVerifier) args.noVerifier = true;
+  if (cli.untilStop || untilStop) args.untilStop = true;
   if (budget !== undefined) args.budget = budget;
   if (contextCap !== undefined) args.contextCap = contextCap;
   return args;

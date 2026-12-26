@@ -78,6 +78,8 @@ if (process.argv.includes("--mode")) {
   const cli = load({ prompt: "from file", count: 2, budget: 5, contextCap: 1000, dashboard: 7001 }, { prompt: "typed", budget: 2, contextCap: 50, dashboard: {}, untilStop: true, noVerifier: true }).args;
   assert.deepEqual(cli, { kind: "run", hordes: 1, count: 2, prompt: "typed", dashboard: {}, noVerifier: true, untilStop: true, budget: 2, contextCap: 50 });
 
+  assert.match(error({ prompt: "p", count: 2, untilStop: "yes" }, { untilStop: true }), /"untilStop" must be true or false/, "a flag on the command line does not hide a wrong type in the file");
+
   // promptFile resolves beside the config file
   write("sub/task.md", "  the long task\n");
   write("sub/c.json", { promptFile: "task.md", count: 1 });
