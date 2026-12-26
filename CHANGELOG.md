@@ -9,6 +9,11 @@ post-mortem (#209).
 
 ### Changed
 
+- The inbox turn limit (`PI_HORDE_INBOX_TURNS`) now counts only insertions that keep a finishing
+  session alive. Peer messages inserted after a turn that made tool calls cost the session no
+  extra turn and are no longer counted (#232). Before, every insertion counted, so a long session
+  stopped receiving peer messages after 12 of them: in a 38 minute `--until-stop` run four of six
+  members went unreachable partway through and four blocking challenges were never delivered.
 - A repair attempt is asked to wrap up shortly before its allowance runs out: about three turns
   before its token or turn cap, or in the last quarter of its time (#173). Tools other than
   `horde` are then refused, and the member is told to respond to the requests it worked on and
