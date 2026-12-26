@@ -207,9 +207,10 @@ extend, stress-test, or deepen the work. A member whose continuation sessions ke
 is parked until another member records something new, and the run ends as `stagnated` when every
 member is parked.
 
-`--budget=<usd>` bounds the spend. Once the members' combined cost comes within a small reserve of
-the ceiling, the parent performs a clean stop on its own and the report says `stopped at budget`;
-the reserve pays for the members' wrap-up. The spend counted is what the members' model calls
+`--budget=<usd>` bounds the spend. Once the members' combined cost comes within a reserve of the
+ceiling, the parent performs a clean stop on its own and the report says `stopped at budget`.
+The reserve pays for the members' wrap-up (5%) and for one repair round after the stop (10%), in
+which members answer the blocking requests and review the findings the stop left open. The spend counted is what the members' model calls
 report; the planner, deliverable, and post-mortem helpers are not included.
 
 `--context-cap=<tokens>` stops a long run on a large-window model from re-reading its whole

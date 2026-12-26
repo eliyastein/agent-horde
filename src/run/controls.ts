@@ -131,6 +131,7 @@ function liveProc(run: HordeRun, name: string): ChildProcess | undefined {
  * A stop of some members leaves the budget, resets, continuations and `tell` working for the rest.
  */
 function markStopped(run: HordeRun, members: MemberState[], all: boolean, label: string): void {
+  run.budgetRepair = false;
   for (const member of members) member.stoppedBy ??= label;
   const nobodyLeft = run.members.every((m) => m.stoppedBy !== undefined || run.settled?.has(m.name) === true);
   if (!all && !nobodyLeft) return;

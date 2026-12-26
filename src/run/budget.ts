@@ -1,6 +1,6 @@
 import type { ExtensionCommandContext } from "@earendil-works/pi-coding-agent";
 import { formatUsd } from "../format.js";
-import { budgetReserve, totalUsage } from "../prompt.js";
+import { budgetRepairHold, budgetReserve, totalUsage } from "../prompt.js";
 import { requestCleanStop } from "./controls.js";
 import type { HordeState, Swarm } from "./types.js";
 
@@ -26,6 +26,11 @@ export function wrapUpReserve(swarm: Pick<Swarm, "runs" | "budget">): number {
   return Math.min(swarm.budget / 2, Math.max(budgetReserve(swarm.budget), wrapUp));
 }
 
+/** Dollars held back for the repair round after a budget stop; none without a budget. */
+export function repairHold(swarm: Pick<Swarm, "budget">): number {
+  return swarm.budget === undefined ? 0 : budgetRepairHold(swarm.budget);
+}
+
 /**
  * What one more session is expected to cost: the average of the sessions that have finished in
  * the swarm, or the reserve while none has.
@@ -46,18 +51,20 @@ export interface BudgetShortfall {
 
 /**
  * The admission check before a continuation, a reset or a repair attempt: undefined when the
- * budget left above the reserve covers the expected cost of a session, or when there is no budget.
+ * budget left above the reserve and the repair hold covers the expected cost of a session, or when
+ * there is no budget.
  */
 export function budgetShortfall(swarm: Pick<Swarm, "runs" | "budget">): BudgetShortfall | undefined {
   if (swarm.budget === undefined) return undefined;
-  const remaining = Math.max(0, swarm.budget - wrapUpReserve(swarm) - swarmSpend(swarm));
+  const remaining = Math.max(0, swarm.budget - wrapUpReserve(swarm) - repairHold(swarm) - swarmSpend(swarm));
   const estimate = sessionEstimate(swarm);
   return remaining < estimate ? { remaining, estimate } : undefined;
 }
 
 /**
- * `--budget`: once the members' combined spend comes within the wrap-up reserve of the ceiling,
- * clean-stop every horde still working. Called on every child event, so it fires on the usage
+ * `--budget`: once the members' combined spend comes within the wrap-up reserve and the repair hold
+ * of the ceiling, clean-stop every horde still working. The repair hold then pays for one repair
+ * round (see `drainRepairs`). Called on every child event, so it fires on the usage
  * update that crosses the line. The flag is set before the first await so a burst of events
  * requests the stop once.
  * Hordes that already reported are skipped: a clean stop on one would re-arm a timer that
@@ -68,11 +75,12 @@ export function checkBudget(launch: { state: HordeState; swarm: Swarm; ctx: Exte
   if (swarm.budget === undefined || swarm.budgetHit || state.disposed) return;
   const spent = swarmSpend(swarm);
   const reserve = wrapUpReserve(swarm);
-  if (spent < swarm.budget - reserve) return;
+  const hold = repairHold(swarm);
+  if (spent < swarm.budget - reserve - hold) return;
   swarm.budgetHit = true;
   ctx.ui.notify(
     `horde ${swarm.id}: budget reached (${formatUsd(spent)} of ${formatUsd(swarm.budget)}, ` +
-      `${formatUsd(reserve)} held for wrap-up); stopping`,
+      `${formatUsd(reserve)} held for wrap-up` + (hold > 0 ? `, ${formatUsd(hold)} for one repair round` : "") + "); stopping",
     "warning",
   );
   for (const run of swarm.runs) {

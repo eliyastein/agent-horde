@@ -30,7 +30,7 @@ export interface MemberUsage {
 export interface MemberState {
   attempt?: string;
   repairs?: number;
-  repairStopReason?: "tokens" | "turns" | "time" | "user-stop" | "disposed" | "master-abort";
+  repairStopReason?: "tokens" | "turns" | "time" | "budget" | "user-stop" | "disposed" | "master-abort";
   name: string;
   index: number;
   status: MemberStatus;

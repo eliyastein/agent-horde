@@ -118,6 +118,7 @@ function abortSwarm(swarm: Swarm): void {
   for (const run of swarm.runs) {
     run.stopped = true;
     run.userStop = true;
+    run.budgetRepair = false;
     run.postmortemAbort?.abort();
     run.deliverableAbort?.abort();
     stopRunTimers(run);
