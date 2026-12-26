@@ -5,7 +5,7 @@ import type { ArtifactRecord, CollaborationState, OperatorMessage, PeerMessage, 
 import { readEvents } from "./ledger/events.js";
 import type { HordeEvent } from "./ledger/events.js";
 import { oneLine } from "./format.js";
-import { carriedPartialReviews, findingReviewState, findingRevision, listFindingsForRun } from "./ledger/findings.js";
+import { carriedPartialReviews, findingReviewState, findingRevision, listFindingsForRun, onlyInconclusive } from "./ledger/findings.js";
 import { listIdeas } from "./ledger/ideas.js";
 import { LEDGER_NAMES, writeFileAtomic } from "./ledger/files.js";
 import { currentTarget, hashText, targetInfo } from "./tool/collaboration-target.js";
@@ -351,7 +351,11 @@ export function freezeAcceptance(hordeDir: string, runId: string, startIdeaId = 
     if (check.status === "unreviewed") issues.push(verifier && check.author === verifier
       ? `${check.target}: authored by the verifier and has no independent peer review; the verifier's own findings need a peer check before freeze`
       : `${check.target}: no independent review of the current revision`);
-    if (check.status === "limited") issues.push(`${check.target}: independently reviewed with limitations; full claim coverage is not established (see ${check.reviews.map((r) => r.id).join(", ")})`);
+    // A review whose verdict is inconclusive records that the reviewer could not check the claim:
+    // calling that "independently reviewed" overstated four findings in one run (#232).
+    if (check.status === "limited") issues.push(onlyInconclusive(check.reviews)
+      ? `${check.target}: reviewed inconclusively; the reviewer could not check the claim, so no independent support is established (see ${check.reviews.map((r) => r.id).join(", ")})`
+      : `${check.target}: independently reviewed with limitations; full claim coverage is not established (see ${check.reviews.map((r) => r.id).join(", ")})`);
     if (check.status === "disputed") issues.push(`${check.target}: current revision has a refuting review`);
     // A full-scope review of the current revision answers an earlier partial verdict; anything short of
     // that leaves a non-reproducing arm named in it standing, so it stays on the acceptance (#207).

@@ -891,6 +891,11 @@ interface FindingReviewState {
   openRequests: number;
 }
 
+/** True when a finding has current reviews and every one of them is inconclusive. */
+export function onlyInconclusive(reviews: Array<{ verdict: string }>): boolean {
+  return reviews.length > 0 && reviews.every((review) => review.verdict === "inconclusive");
+}
+
 /** One review classification for reports, acceptance and pending queues. Never infer scope from prose. */
 export function findingReviewState(entry: FindingEntry, reviews: ReviewRecord[] = [], messages: PeerMessage[] = []): FindingReviewState {
   const target = `F${entry.id}`;
