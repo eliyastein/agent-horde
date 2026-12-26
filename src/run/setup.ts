@@ -148,6 +148,7 @@ export function createRun(
     stopped: false,
     cleanStopNames: [],
     model,
+    thinkingLevel: ctx.thinkingLevel,
     plan,
     verifier,
     untilStop: parsed.untilStop === true ? true : undefined,

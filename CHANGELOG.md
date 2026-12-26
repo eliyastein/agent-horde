@@ -9,6 +9,12 @@ post-mortem (#209).
 
 ### Changed
 
+- A run's model and thinking level are fixed at launch (#232). Every member session uses the
+  model the run recorded, as the deliverable and post-mortem helpers already did. Before, each
+  member spawn read the parent session's current model, so switching model in pi mid-run gave a
+  run whose later members ran on one model while its report named another and its helpers called
+  the first one. In the run behind #232 the launch model's server was down: the members ran on
+  the model switched to, and both helpers failed.
 - The inbox turn limit (`PI_HORDE_INBOX_TURNS`) now counts only insertions that keep a finishing
   session alive. Peer messages inserted after a turn that made tool calls cost the session no
   extra turn and are no longer counted (#232). Before, every insertion counted, so a long session

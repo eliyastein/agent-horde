@@ -87,7 +87,7 @@ assert.ok(!args.includes("--model"));
 assert.ok(!args.includes("--approve"));
 assert.equal(args[args.length - 2], "--");
 assert.equal(args[args.length - 1], "do things");
-const args2 = member.buildMemberArgs({ ...base, approve: true, model: { provider: "deepseek", id: "deepseek-chat" }, thinkingLevel: "high" });
+const args2 = member.buildMemberArgs({ ...base, approve: true, model: "deepseek/deepseek-chat", thinkingLevel: "high" });
 assert.ok(args2.includes("--approve"));
 assert.equal(args2[args2.indexOf("--model") + 1], "deepseek/deepseek-chat");
 assert.equal(args2[args2.indexOf("--thinking") + 1], "high");

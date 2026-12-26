@@ -146,7 +146,8 @@ interface SpawnMemberInput {
   member: MemberState;
   run: MemberRunInfo;
   cwd: string;
-  model?: { provider: string; id: string } | undefined;
+  /** `provider/id`, as the run recorded it at launch. */
+  model?: string | undefined;
   thinkingLevel?: string | undefined;
   approve: boolean;
   signal: AbortSignal;
@@ -440,7 +441,7 @@ export function buildMemberArgs(input: SpawnMemberInput): string[] {
     "--append-system-prompt", path.join(run.runDir, "SYSTEM.md"),
     "--append-system-prompt", identityLine(run, member, input.role),
   ];
-  if (input.model) args.push("--model", `${input.model.provider}/${input.model.id}`);
+  if (input.model) args.push("--model", input.model);
   if (input.thinkingLevel) args.push("--thinking", input.thinkingLevel);
   if (input.approve) args.push("--approve");
   args.push("--", member.resume ?? run.prompt);
