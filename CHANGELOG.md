@@ -4,6 +4,8 @@ Notable changes to agent-horde. The format follows Keep a Changelog; versions fo
 
 ## [Unreleased]
 
+## [0.10.0] - 2026-12-26
+
 Thanks to @Rishabh4453 for contributing the three review-state fixes from the #207
 post-mortem (#209).
 
