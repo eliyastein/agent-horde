@@ -9,6 +9,10 @@ export const USAGE = [
   "                                          spawn <count> members with the same prompt;",
   "                                          <count> may be H/M: H hordes of M members, the",
   "                                          task partitioned between the hordes by a planner",
+  "       /agent-horde --config=<file.json> [flags] [prompt]",
+  "                                          launch the run a JSON file describes: prompt, count,",
+  "                                          launch flags and, per member, a model and a",
+  "                                          workstream; flags and a prompt given here win",
   "       /agent-horde --continue            rerun the directory's last run with its prompt and",
   "                                          roster; the prior run's ledger is inherited",
   "       /agent-horde status [target]       show the active run",
@@ -81,6 +85,18 @@ type HordeArgs =
     }
   | { kind: "tell"; target: HordeTarget; text: string }
   | {
+      /** `/agent-horde --config=<file>`: the file is read and checked at launch, not here. */
+      kind: "config";
+      path: string;
+      /** A prompt typed after the flags; it replaces the file's. */
+      prompt?: string | undefined;
+      dashboard?: DashboardOption | undefined;
+      noVerifier?: boolean | undefined;
+      untilStop?: boolean | undefined;
+      budget?: number | undefined;
+      contextCap?: number | undefined;
+    }
+  | {
       kind: "run";
       /** Concurrent hordes; `12` is one horde, `3/12` three. */
       hordes: number;
@@ -97,9 +113,14 @@ type HordeArgs =
       budget?: number | undefined;
       /** Member context size in tokens that triggers compaction; only with `--context-cap`. */
       contextCap?: number | undefined;
+      /** Per-member model (`provider/id`) from a config file; entry N-1 is member-N, absent for the run's model. */
+      memberModels?: Array<string | undefined> | undefined;
+      /** 0-based member index owning each `plan` layer, from a config file; absent deals layers round-robin. */
+      planOwners?: number[] | undefined;
     };
 
 export type HordeRunArgs = Extract<HordeArgs, { kind: "run" }>;
+export type HordeConfigArgs = Extract<HordeArgs, { kind: "config" }>;
 
 const HORDE_TOKEN = /^h(\d+)$/i;
 const MEMBER_TOKEN = /^(?:member-)?(\d+)$/i;
@@ -210,6 +231,10 @@ const NO_VERIFIER_FLAG = /^--no-verifier(?=\s|$)/;
 const UNTIL_STOP_FLAG = /^--until-stop(?=\s|$)/;
 const BUDGET_FLAG = /^--budget(?:=(\S*)|\s+(\S+))?(?=\s|$)/;
 const CONTEXT_CAP_FLAG = /^--context-cap(?:=(\S*)|\s+(\S+))?(?=\s|$)/;
+const CONFIG_FLAG = /^--config(?:=(\S*)|\s+(\S+))?(?=\s|$)/;
+const CONFIG_ERROR = "invalid --config; use --config=<file.json>";
+const CONFIG_PLACE_ERROR = "--config goes first and replaces the count: /agent-horde --config=<file.json> [flags] [prompt]";
+const CONFIG_WORDS = new Set(["plan", "continue", "--continue", "help", "status", "stop", "stop-hard", "stop-clean", "pause", "resume", "tell"]);
 const DASHBOARD_ERROR = "invalid --dashboard; use --dashboard or --dashboard=<port 1-65535>";
 const BUDGET_ERROR = "invalid --budget; use --budget=<usd>, a positive dollar amount";
 const CONTEXT_CAP_ERROR =
@@ -223,6 +248,7 @@ interface LaunchFlags {
   untilStop?: boolean | undefined;
   budget?: number | undefined;
   contextCap?: number | undefined;
+  config?: string | undefined;
   error?: string | undefined;
 }
 
@@ -276,6 +302,14 @@ function takeLaunchFlags(text: string): LaunchFlags {
       flags.rest = flags.rest.slice(contextCap[0].length).trim();
       continue;
     }
+    const config = CONFIG_FLAG.exec(flags.rest);
+    if (config) {
+      const file = config[1] ?? config[2];
+      if (!file || file.startsWith("--")) return { ...flags, error: CONFIG_ERROR };
+      flags.config = file;
+      flags.rest = flags.rest.slice(config[0].length).trim();
+      continue;
+    }
     const noVerifier = NO_VERIFIER_FLAG.exec(flags.rest);
     if (noVerifier) {
       flags.noVerifier = true;
@@ -301,6 +335,7 @@ function mergeLaunchFlags(leading: LaunchFlags, trailing: LaunchFlags): LaunchFl
     untilStop: leading.untilStop === true || trailing.untilStop === true ? true : undefined,
     budget: leading.budget ?? trailing.budget,
     contextCap: leading.contextCap ?? trailing.contextCap,
+    config: leading.config ?? trailing.config,
     error: leading.error ?? trailing.error,
   };
 }
@@ -324,6 +359,7 @@ function parseCountedRun(text: string, leading: LaunchFlags): CountedRun | { err
   if (count < 1 || count > MAX_MEMBERS || hordes < 1 || hordes > MAX_HORDES) return { error: COUNT_ERROR };
   const flags = mergeLaunchFlags(leading, takeLaunchFlags(match[3] ?? ""));
   if (flags.error) return { error: flags.error };
+  if (flags.config !== undefined) return { error: CONFIG_PLACE_ERROR };
   return { hordes, count, rest: flags.rest, flags };
 }
 
@@ -343,6 +379,7 @@ function parsePlan(rest: string, leading: LaunchFlags): HordeArgs {
   const afterPlan = takeLaunchFlags(rest);
   if (afterPlan.error) return { kind: "usage", error: afterPlan.error };
   const parsed = parseCountedRun(afterPlan.rest, mergeLaunchFlags(leading, afterPlan));
+  if ("error" in parsed && parsed.error === CONFIG_PLACE_ERROR) return { kind: "usage", error: CONFIG_PLACE_ERROR };
   if ("error" in parsed) {
     return { kind: "usage", error: "plan usage: /agent-horde plan <count> <layer1; layer2; ...>" };
   }
@@ -359,10 +396,32 @@ function parsePlan(rest: string, leading: LaunchFlags): HordeArgs {
   return runArgs(parsed, layers.join("; "), layers);
 }
 
+/**
+ * `--config=<file> [flags] [prompt]`. The count and the workstreams come from the file, so a
+ * subcommand or a count after the flags is refused, not read as the first word of a prompt.
+ */
+function configArgs(flags: LaunchFlags): HordeArgs {
+  const head = (/^\S+/.exec(flags.rest)?.[0] ?? "").toLowerCase();
+  if (CONFIG_WORDS.has(head) || /^\d+(?:\/\d+)?$/.test(head)) {
+    return { kind: "usage", error: `--config does not combine with '${head}'; the file sets the count and the workstreams, and only launch flags and a prompt may follow it` };
+  }
+  return {
+    kind: "config",
+    path: flags.config ?? "",
+    ...(flags.rest === "" ? {} : { prompt: flags.rest }),
+    ...(flags.dashboard ? { dashboard: flags.dashboard } : {}),
+    ...(flags.noVerifier ? { noVerifier: true } : {}),
+    ...(flags.untilStop ? { untilStop: true } : {}),
+    ...(flags.budget === undefined ? {} : { budget: flags.budget }),
+    ...(flags.contextCap === undefined ? {} : { contextCap: flags.contextCap }),
+  };
+}
+
 export function parseHordeArgs(raw: string): HordeArgs {
   const leading = takeLaunchFlags(raw);
   if (leading.error) return { kind: "usage", error: leading.error };
   const trimmed = leading.rest;
+  if (leading.config !== undefined) return configArgs(leading);
   const hasFlags =
     leading.dashboard !== undefined || leading.noVerifier === true || leading.untilStop === true ||
     leading.budget !== undefined || leading.contextCap !== undefined;
@@ -377,6 +436,7 @@ export function parseHordeArgs(raw: string): HordeArgs {
     // Launch flags may sit after `--continue` too (`--continue --dashboard`), not only before it.
     const trailing = takeLaunchFlags(rest);
     if (trailing.error) return { kind: "usage", error: trailing.error };
+    if (trailing.config !== undefined) return { kind: "usage", error: CONFIG_PLACE_ERROR };
     if (trailing.rest.trim() !== "") return { kind: "usage", error: "--continue takes no prompt; it reuses the last run's" };
     return {
       kind: "continue",

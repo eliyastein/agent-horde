@@ -181,6 +181,7 @@ ruled out.
 | `--budget=<usd>` | clean-stop the run when the members' combined spend nears the ceiling |
 | `--context-cap=<tokens>` | each member compacts its own context past that many tokens |
 | `--continue` | rerun the directory's last run with its prompt, roster, and ledgers |
+| `--config=<file.json>` | launch the run a JSON file describes, with a model and a workstream per member ([reference](docs/REFERENCE.md#usage)) |
 | `--no-verifier` | skip the verifier role that a run of three or more gives its last member |
 
 [The reference](docs/REFERENCE.md) covers each of these in full.

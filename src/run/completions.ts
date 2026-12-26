@@ -47,8 +47,13 @@ const CONTINUE_COMPLETION = {
   description: "rerun the directory's last run with its prompt, roster and dashboard",
 };
 
+const CONFIG_COMPLETION = {
+  value: "--config=horde.json ",
+  description: "launch the run a JSON file describes (prompt, count, flags, per-member model and workstream); edit the path",
+};
+
 const LAUNCH_FLAG_COMPLETIONS = [
-  CONTINUE_COMPLETION, DASHBOARD_COMPLETION, NO_VERIFIER_COMPLETION, UNTIL_STOP_COMPLETION, BUDGET_COMPLETION,
+  CONFIG_COMPLETION, CONTINUE_COMPLETION, DASHBOARD_COMPLETION, NO_VERIFIER_COMPLETION, UNTIL_STOP_COMPLETION, BUDGET_COMPLETION,
   CONTEXT_CAP_COMPLETION,
 ];
 

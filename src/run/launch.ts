@@ -290,11 +290,17 @@ function buildSwarm(
   return { swarm, launches };
 }
 
+/** `{ "member-2": "provider/id" }` for the members a config file gave their own model. */
+function memberModelsRecord(run: HordeRun): Record<string, string> | undefined {
+  const entries = run.members.flatMap((member) => (member.model ? [[member.name, member.model] as const] : []));
+  return entries.length > 0 ? Object.fromEntries(entries) : undefined;
+}
+
 /** Seed one horde's ledgers and record its start; throws on a ledger failure. */
 async function seedHorde(swarm: Swarm, run: HordeRun, roles: string[]): Promise<void> {
   await seedRun(run);
   await recordLifecycle(run, "run-start", {
-    count: run.count, model: run.model, verifier: run.verifier, plan: run.plan, untilStop: run.untilStop,
+    count: run.count, model: run.model, memberModels: memberModelsRecord(run), verifier: run.verifier, plan: run.plan, untilStop: run.untilStop,
     budget: run.budget, budgetReserve: run.budget === undefined ? undefined : budgetReserve(run.budget),
     budgetRepairHold: run.budget === undefined ? undefined : budgetRepairHold(run.budget),
     contextCap: run.contextCap,

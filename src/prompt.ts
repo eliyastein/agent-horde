@@ -343,11 +343,19 @@ function repairCapsLine(caps: { tokens: number; ms: number; turns: number }): st
   );
 }
 
+/** `Member models: member-2 provider/id, ...`, or nothing when every member uses the run's model. */
+function memberModelLines(models: Array<string | undefined> | undefined): string[] {
+  const named = (models ?? []).flatMap((model, index) => (model ? [`member-${index + 1} ${model}`] : []));
+  return named.length > 0 ? [`Member models: ${named.join(", ")} (the others use the run's model)`] : [];
+}
+
 export function taskMarkdown(input: {
   id: string;
   prompt: string;
   count: number;
   model?: string | undefined;
+  /** Per-member models from a config file; entry N-1 is member-N. */
+  memberModels?: Array<string | undefined> | undefined;
   thinkingLevel?: string | undefined;
   startedAt: number;
   verifier?: string | undefined;
@@ -374,6 +382,7 @@ export function taskMarkdown(input: {
     `Started: ${formatDateTime(new Date(input.startedAt))}`,
     `Members: ${input.count} (member-1 .. member-${input.count})`,
     `Model: ${input.model ?? "parent default"}`,
+    ...memberModelLines(input.memberModels),
     `Thinking: ${input.thinkingLevel ?? "parent default"}`,
     `Verifier: ${input.verifier ?? "none"}`,
     `Until stop: ${input.untilStop ? "yes (the run continues until stop-clean or stop-hard)" : "no"}`,
@@ -841,6 +850,7 @@ function reportHeader(input: RunReportInput, now: number): string[] {
     `${input.count} members, ${counts.done} done, ${counts.failed} failed, ${counts.stopped} stopped.`,
   ];
   if (input.model) lines.push(`Model: ${input.model}`);
+  lines.push(...memberModelLines(input.members.map((member) => member.model)));
   lines.push(
     `Usage: ${usageLine(usage)} cost` +
       (input.budget === undefined ? "" : ` (budget ${formatUsd(input.budget)}, reserve ${formatUsd(budgetReserve(input.budget))}, repair hold ${formatUsd(budgetRepairHold(input.budget))})`),

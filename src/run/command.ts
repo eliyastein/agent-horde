@@ -1,5 +1,6 @@
 import type { ExtensionCommandContext } from "@earendil-works/pi-coding-agent";
 import { USAGE, parseHordeArgs } from "../args.js";
+import { loadRunConfig } from "../config.js";
 import type { HordeRunArgs, HordeTarget } from "../args.js";
 import { clearCleanStop } from "../ledger/run-signals.js";
 import { terminateAllChildren } from "../member.js";
@@ -34,6 +35,18 @@ function showStatus(selections: RunSelection[], ctx: ExtensionCommandContext): v
     if (members) blocks.push(formatStatusReport({ ...run, members }));
   }
   if (blocks.length > 0) ctx.ui.notify(blocks.join("\n\n"), "info");
+}
+
+/** Why a member's configured model cannot be used, checked before anything is spawned. */
+function unknownMemberModel(ctx: ExtensionCommandContext, launch: HordeRunArgs): string | undefined {
+  for (const [index, model] of (launch.memberModels ?? []).entries()) {
+    if (model === undefined) continue;
+    const slash = model.indexOf("/");
+    if (!ctx.modelRegistry.find(model.slice(0, slash), model.slice(slash + 1))) {
+      return `member-${index + 1}: pi has no model ${model}; run pi --list-models for the provider/id values`;
+    }
+  }
+  return undefined;
 }
 
 /** Handle one `/agent-horde` invocation. */
@@ -81,6 +94,7 @@ export async function handleHordeCommand(
       for (const { run, target } of selections) await tellMembers(run, target, ctx, parsed.text);
       return;
     }
+    case "config":
     case "continue":
     case "run": {
       if (state.active || state.starting) {
@@ -105,8 +119,20 @@ export async function handleHordeCommand(
           );
         }
         launch = resumed.args;
+      } else if (parsed.kind === "config") {
+        const loaded = loadRunConfig(ctx.cwd, parsed);
+        if ("error" in loaded) {
+          ctx.ui.notify(loaded.error, "error");
+          return;
+        }
+        launch = loaded.args;
       } else {
         launch = parsed;
+      }
+      const unknown = unknownMemberModel(ctx, launch);
+      if (unknown) {
+        ctx.ui.notify(unknown, "error");
+        return;
       }
       await startSwarm(state, ctx, launch);
     }
