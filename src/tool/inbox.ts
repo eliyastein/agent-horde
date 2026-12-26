@@ -74,17 +74,21 @@ export function registerInbox(pi: ExtensionAPI, ctx: EventContext): void {
   const receipted = new Set<string>();
   let continuations = 0;
   const limit = Math.max(0, Number(process.env.PI_HORDE_INBOX_TURNS ?? 12));
-  const boundary = (event: { outcome: string; context: { canContinue: boolean } }) => {
+  const boundary = (event: { outcome: string; context: { canContinue: boolean }; toolResults?: unknown[] }) => {
     if (event.outcome !== "completed" || !event.context.canContinue) return;
+    // A turn that returned tool results is followed by another turn anyway, so inserting there
+    // costs the session nothing. Only an insertion that keeps a finishing session alive is an
+    // extra turn, and only those count against the limit (#232).
+    const extraTurn = !event.toolResults?.length;
     const state = collaborationState(ctx.hordeDir, ctx.runId);
     const entries: InboxEntry[] = [];
     // The user's instructions are few and deliberate, so they do not count against the turn limit.
     const told = state.operatorMessages.filter((m) => m.to.includes(ctx.actor) && !m.deliveries[`${ctx.actor}:${epoch}`] && !staged.has(m.id));
     if (told.length) entries.push(operatorEntry(told, epoch));
-    const messages = continuations >= limit ? [] : inboxFrom(state, ctx.actor)
+    const messages = extraTurn && continuations >= limit ? [] : inboxFrom(state, ctx.actor)
       .filter((m) => m.state !== "acknowledged" && !m.deliveries[deliveryKey(epoch, m)] && !staged.has(m.id)).slice(0, 4);
     if (messages.length) {
-      continuations++;
+      if (extraTurn) continuations++;
       entries.push(peerEntry(messages, epoch));
     }
     if (!entries.length) return;

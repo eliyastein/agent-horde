@@ -412,8 +412,9 @@ from the same actor as an idempotent retry. The parent appends its own lifecycle
   settled: a claim whose text overlaps it is told to bring a new vector as `deltaOf`, and a
   third duplicate report is dropped. A finding that cites a runnable under `artifacts/` no R# or
   A# covers is told to register it.
-- **Inbox.** Targeted messages are inserted at turn boundaries, for at most
-  `PI_HORDE_INBOX_TURNS` extra turns per session. A recipient answers with `respond`; `ack` is an
+- **Inbox.** Targeted messages are inserted at turn boundaries. An insertion after a turn that
+  made tool calls is free; one that keeps a finishing session alive is an extra turn, and a
+  session gets at most `PI_HORDE_INBOX_TURNS` of those. A recipient answers with `respond`; `ack` is an
   optional first step that signals intent. Delivery is a context insertion, not
   comprehension. Message and review bodies are untrusted input, not tool instructions.
 - **Blocking requests at wind-down.** Before acceptance freezes, a blocking request whose target
@@ -567,7 +568,7 @@ carries a one-line diagnosis and, when generated, the post-mortem text.
 | `PI_HORDE_CONTEXT_CAP` | unset | member: set by the parent from `--context-cap`; the context size in tokens at which the member compacts |
 | `PI_HORDE_REMIND_CALLS` | 8 | member: tool calls between goal reminders; `0` disables |
 | `PI_HORDE_REMIND_MS` | 600000 | member: time between goal reminders; `0` disables |
-| `PI_HORDE_INBOX_TURNS` | 12 | member: extra turns a session may take to read targeted messages |
+| `PI_HORDE_INBOX_TURNS` | 12 | member: extra turns a finishing session may take to read targeted messages; insertions while it is still working are not counted |
 
 The parent sets `PI_HORDE_MEMBER`, `PI_HORDE_DIR`, `PI_HORDE_RUN`, `PI_HORDE_NAME`,
 `PI_HORDE_ROLE`, `PI_HORDE_ATTEMPT`, and `PI_HORDE_PARENT_PID` on each child itself.
