@@ -70,7 +70,8 @@ tools.
    system declined ends with `refused` and is not reset, since a fresh session would send the
    same task and be declined again: it stays down, its ideas return to the pool, and BOARD.md
    says why.
-3. **Repair.** After discovery ends normally, finished members get fresh, targeted sessions to
+3. **Repair.** After discovery ends normally, or at a budget stop (one round, see Stopping),
+   finished members get fresh, targeted sessions to
    answer open blockers, review requests, and responses, within the `PI_HORDE_REPAIR_*` budgets.
    The default totals follow the queues' demand (one floor per queue plus one per further review
    request or blocking challenge), each attempt's share is cut in proportion to its demand, and
@@ -123,7 +124,7 @@ that end on their own (all members finished, solved, canary or provider failure)
 or budget stop get both; a stop-hard during that wind-down does not cancel the post-mortem.
 `PI_HORDE_MAX_MINUTES` forces a clean stop at a wall-clock deadline, reported as
 `stopped at deadline`. `--budget=<usd>` forces one when the members' combined spend comes within
-the wrap-up reserve of that many dollars, reported as `stopped at budget`; in a swarm the ceiling
+the wrap-up reserve and the repair hold of that many dollars, reported as `stopped at budget`; in a swarm the ceiling
 covers every horde and every horde still working is stopped. The reserve is 5% of the budget, at
 least $0.05 and at most half of it; TASK.md, the `run-start` event and REPORT.md's usage line
 state it. While members are running the reserve is raised to eight turns for each of them at
@@ -135,12 +136,25 @@ included); the planner, deliverable, post-mortem and merge helpers are not count
 clean-stop grace period lets members finish on the reserve, so the final total lands at or under
 the ceiling unless the wind-down, or one model call, costs more than the reserve.
 
-Before a continuation or a reset starts a fresh session, the budget left above the reserve is
-compared with the average cost of the sessions that have ended in the swarm (the reserve stands
+A further 10% of the budget, the repair hold, is kept back at the stop for one repair round, so
+the blocking requests and unreviewed findings a budget stop leaves behind get one bounded pass
+before acceptance freezes. Once every member has exited, the stop's sentinel is cleared and the
+repair phase runs a single round on what is left under the ceiling (in a swarm, split evenly
+among the hordes that have not reported). Each attempt gets a share of those dollars by its
+queue's demand as `allowance.usd`: it is asked to wrap up about three turns before that cap and
+stopped at it with `stopReason: "budget"`. A share under four turns at the run's average cost per
+turn starts no attempt and is recorded as `repair-skipped` with reason `run-budget`. The repair
+`phase-start` event carries `afterBudgetStop` and the pool as `usd`, and `phase-end` what the
+round spent. The run still ends as `stopped at budget`. A `stop-clean` or `stop-hard` given
+during the round ends it, and no round follows a user stop or a deadline stop. Nothing is held
+when `PI_HORDE_REPAIR_ROUNDS` is `0`.
+
+Before a continuation or a reset starts a fresh session, the budget left above the reserve and
+the repair hold is compared with the average cost of the sessions that have ended in the swarm (the reserve stands
 in until one has). When it is less, the session is not started: the member stays down, its log
 and a `member-continue` or `member-reset` event with `skipped: "budget"` record the remainder
-and the estimate, and SUMMARY.md counts it. The repair phase makes the same comparison before
-each attempt: when it fails, no further attempt starts and a `repair-skipped` event with reason
+and the estimate, and SUMMARY.md counts it. A repair phase that follows a normal end of
+discovery makes the same comparison before each attempt: when it fails, no further attempt starts and a `repair-skipped` event with reason
 `run-budget` names the members left unserved.
 
 `--context-cap=<tokens>` (opt-in) makes every member compact its own context once it passes that

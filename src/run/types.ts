@@ -36,6 +36,11 @@ export interface HordeRun extends MemberRunInfo {
   model?: string | undefined;
   /** The session's thinking level at launch; every member of the run uses it. */
   thinkingLevel?: string | undefined;
+  /**
+   * True while the one repair round that follows a budget stop is running: the run counts as
+   * stopped everywhere else, and the round ends at once when the user stops the run again.
+   */
+  budgetRepair?: boolean | undefined;
   canary?: "ok" | "failed" | undefined;
   canaryError?: string | undefined;
   diagnosis?: string | undefined;

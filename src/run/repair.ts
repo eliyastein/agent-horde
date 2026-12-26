@@ -11,8 +11,10 @@ import { recordPhase } from "./lifecycle.js";
 import { envNumber } from "../format.js";
 import { resetMemberState, USAGE_KEYS } from "../member.js";
 import type { MemberState } from "../member.js";
-import { budgetShortfall } from "./budget.js";
-import { hardStopMembers } from "./controls.js";
+import { formatUsd } from "../format.js";
+import { totalUsage } from "../prompt.js";
+import { budgetShortfall, swarmSpend } from "./budget.js";
+import { hardStopMembers, stopLabelFor } from "./controls.js";
 import { scheduleCollaboration, stopReason } from "./schedule.js";
 import { safeNotify } from "./ui.js";
 import { spawnOne } from "./supervise.js";
@@ -43,6 +45,11 @@ interface RepairPhase {
    * until its signature changes, which only another member's action or a new response can cause.
    */
   stalled: Map<string, Map<string, UnmovedThread>>;
+  /**
+   * Set for the one round that follows a budget stop: the dollars this run may still spend and
+   * what its attempts have spent of them. Attempts are then admitted and capped in dollars.
+   */
+  usd?: { pool: number; spent: number } | undefined;
 }
 
 interface UnmovedThread {
@@ -326,6 +333,8 @@ async function refuseUnfunded(phase: RepairPhase, unserved: MemberState[]): Prom
 interface RepairLimits {
   tokens: number;
   turns: number;
+  /** Dollar cap of an attempt in the round after a budget stop. */
+  usd?: number | undefined;
 }
 
 /** What the attempt's first turn cost, so the token floor can be tuned from data. */
@@ -355,6 +364,8 @@ type RepairStop = NonNullable<MemberState["repairStopReason"]>;
 function repairCap(launch: RunLaunch, member: MemberState, allowance: RepairLimits & { ms: number }, deadline: number) {
   const { run } = launch;
   const spent = (): number => member.usage.input + member.usage.output;
+  const overUsd = (extraTurns: number): boolean =>
+    allowance.usd !== undefined && member.usage.cost + (member.turns > 0 ? (member.usage.cost / member.turns) * extraTurns : 0) >= allowance.usd;
   const wrapBy = deadline - Math.min(REPAIR_WRAP_UP.maxMs, Math.ceil(allowance.ms * REPAIR_WRAP_UP.timeShare));
   const wrapTurns = Math.max(1, allowance.turns - REPAIR_WRAP_UP.turns);
   let asked: RepairStop | undefined;
@@ -376,12 +387,14 @@ function repairCap(launch: RunLaunch, member: MemberState, allowance: RepairLimi
     if (killed) return;
     const reason = stopReason(launch);
     if (reason) return kill(reason);
+    if (overUsd(0)) return kill("budget");
     if (spent() >= allowance.tokens) return kill("tokens");
     if (member.turns >= allowance.turns) return kill("turns");
     if (Date.now() >= deadline) return kill("time");
     if (asked) return;
     const turnCost = member.turns > 0 ? spent() / member.turns : 0;
-    if (member.turns > 0 && spent() + turnCost * REPAIR_WRAP_UP.turns >= allowance.tokens) ask("tokens");
+    if (member.turns > 0 && overUsd(REPAIR_WRAP_UP.turns)) ask("budget");
+    else if (member.turns > 0 && spent() + turnCost * REPAIR_WRAP_UP.turns >= allowance.tokens) ask("tokens");
     else if (member.turns >= wrapTurns) ask("turns");
     else if (Date.now() >= wrapBy) ask("time");
   };
@@ -401,7 +414,10 @@ async function repairMember(phase: RepairPhase, member: MemberState, ms: number,
   const { run } = launch;
   const ctx = memberContext(phase, member);
   const queue = queueFor(phase, member);
-  if (!queue.length || stopReason(launch) || member.stoppedBy !== undefined) return;
+  // In the round after a budget stop every member carries the budget stop's label; a member the
+  // user stopped by name before that stays down.
+  const stoppedByUser = member.stoppedBy !== undefined && !(run.budgetRepair && member.stoppedBy === stopLabelFor("budget"));
+  if (!queue.length || stopReason(launch) || stoppedByUser) return;
   const prior = { turns: member.turns, toolCalls: member.toolCalls, usage: { ...member.usage }, startedAt: member.startedAt };
   // Snapshot the discovery session before the first repair overwrites it, so a killed repair
   // attempt does not relabel a completed discovery in the report.
@@ -452,6 +468,7 @@ async function repairMember(phase: RepairPhase, member: MemberState, ms: number,
     clearInterval(watchdog);
     cap.dispose();
     run.repairTokens = (run.repairTokens ?? 0) + spent();
+    if (phase.usd) phase.usd.spent += member.usage.cost;
     member.turns += prior.turns;
     member.toolCalls += prior.toolCalls;
     for (const key of USAGE_KEYS) member.usage[key] += prior.usage[key];
@@ -464,16 +481,67 @@ export async function drainRepairs(launch: RunLaunch): Promise<void> {
   const { run } = launch;
   let started = false;
   // The repair phase is recorded only once an attempt or a budget refusal actually happens.
+  const usd = budgetRepairPool(launch);
   const begin = async (budget: RepairBudget): Promise<void> => {
     if (started) return;
     started = true;
-    await recordPhase(run, "repair", "start", { budget });
+    await recordPhase(run, "repair", "start", { budget, ...(usd ? { afterBudgetStop: true, usd: usd.pool } : {}) });
   };
   try {
-    await runRepairRounds(launch, begin);
+    if (usd) enterBudgetRepair(launch, usd.pool);
+    await runRepairRounds(launch, begin, usd);
   } finally {
-    if (started) await recordPhase(run, "repair", "end", { tokens: run.repairTokens ?? 0 });
+    run.budgetRepair = false;
+    if (started) await recordPhase(run, "repair", "end", { tokens: run.repairTokens ?? 0, ...(usd ? { usd: usd.spent } : {}) });
   }
+}
+
+/**
+ * The dollars one repair round may spend after a budget stop: what the swarm has left under its
+ * ceiling, split evenly among the hordes that have not reported yet. Undefined when discovery
+ * did not end at the budget, when the user stopped the run afterwards, or when the canary failed.
+ */
+function budgetRepairPool(launch: RunLaunch): { pool: number; spent: number } | undefined {
+  const { run, swarm, state } = launch;
+  if (swarm.budget === undefined || !swarm.budgetHit || run.stopLabel !== stopLabelFor("budget")) return undefined;
+  if (state.disposed || run.controller.signal.aborted || run.canary !== "ok") return undefined;
+  const open = swarm.runs.filter((other) => !other.reported && !other.finalized).length;
+  return { pool: Math.max(0, swarm.budget - swarmSpend(swarm)) / Math.max(1, open), spent: 0 };
+}
+
+/**
+ * Reopen a budget-stopped run for its repair round: every member has exited, so the stop's timer
+ * and its sentinel are cleared (the sentinel would refuse a repair attempt's tools).
+ */
+function enterBudgetRepair(launch: RunLaunch, pool: number): void {
+  const { run } = launch;
+  if (run.cleanStopTimer) clearTimeout(run.cleanStopTimer);
+  run.cleanStopTimer = undefined;
+  run.cleanStopUntil = undefined;
+  clearCleanStop(run.runDir);
+  run.budgetRepair = true;
+  safeNotify(run, `horde ${run.id}: budget stop; one repair round runs on the ${formatUsd(pool)} held for it`, "info");
+}
+
+/** Least an attempt after a budget stop is worth starting on: four turns at the run's average cost per turn. */
+function usdFloor(run: RunLaunch["run"]): number {
+  const usage = totalUsage(run.members);
+  return Math.max(0.005, usage.turns > 0 ? (4 * usage.cost) / usage.turns : 0);
+}
+
+/**
+ * Admission in the round after a budget stop: this attempt's share of the dollars left, by its
+ * demand, or undefined (recorded as a `run-budget` skip) when that is under the floor.
+ */
+async function fundFromHold(phase: RepairPhase, unserved: MemberState[], units: number, pendingUnits: number): Promise<number | undefined> {
+  const { run } = phase.launch;
+  const left = Math.max(0, phase.usd!.pool - phase.usd!.spent);
+  const share = (left * units) / Math.max(1, pendingUnits);
+  const floor = usdFloor(run);
+  if (share >= floor) return share;
+  run.budgetSkipped = [...(run.budgetSkipped ?? []), ...unserved.map((member) => `${member.name} (repair)`)];
+  await recordSkipped(phase, unserved, "run-budget", { remaining: left, estimate: floor });
+  return undefined;
 }
 
 function eligibleMembers(phase: RepairPhase): Array<{ member: MemberState; queue: PeerMessage[] }> {
@@ -517,16 +585,20 @@ async function scheduleAfterDiscovery(launch: RunLaunch): Promise<void> {
   }
 }
 
-async function runRepairRounds(launch: RunLaunch, begin: (budget: RepairBudget) => Promise<void>): Promise<void> {
+async function runRepairRounds(launch: RunLaunch, begin: (budget: RepairBudget) => Promise<void>, usd?: RepairPhase["usd"]): Promise<void> {
   const { run } = launch;
-  const rounds = Math.max(0, Math.min(6, envNumber("PI_HORDE_REPAIR_ROUNDS", 4)));
+  // The dollars held at a budget stop pay for one round.
+  const configured = Math.max(0, Math.min(6, envNumber("PI_HORDE_REPAIR_ROUNDS", 4)));
+  const rounds = Math.min(usd ? 1 : 6, configured);
   if (rounds === 0 || stopReason(launch)) return;
-  const phase: RepairPhase = { launch, floors: repairFloors(), stalled: new Map() };
+  // Tokens and time are sized as for a full phase: after a budget stop the dollars are the limit,
+  // and a correction raised inside the single round must still find tokens to be answered with.
+  const phase: RepairPhase = { launch, floors: repairFloors(), stalled: new Map(), usd };
   await scheduleAfterDiscovery(launch);
   // Close the acknowledgments a validated answer leaves behind before sizing the budget, so they
   // neither fund an attempt nor make their sender eligible for one.
   await closeConfirmedBookkeeping(phase);
-  const budget = repairBudget(eligibleMembers(phase).map((entry) => repairDemand(entry.queue)), phase.floors, rounds);
+  const budget = repairBudget(eligibleMembers(phase).map((entry) => repairDemand(entry.queue)), phase.floors, usd ? configured : rounds);
   if (budget.queued === 0) return;
   const deadline = Date.now() + budget.ms;
   const exhausted = () => stopReason(launch) || Date.now() >= deadline || (run.repairTokens ?? 0) >= budget.tokens;
@@ -549,7 +621,8 @@ async function runRepairRounds(launch: RunLaunch, begin: (budget: RepairBudget) 
       const pendingUnits = pending.reduce((sum, entry) => sum + repairDemand(entry.queue), 0);
       const units = repairDemand(next.queue);
       const unserved = pending.map((entry) => entry.member);
-      if (await refuseUnfunded(phase, unserved)) {
+      const attemptUsd = phase.usd ? await fundFromHold(phase, unserved, units, pendingUnits) : undefined;
+      if (phase.usd ? attemptUsd === undefined : await refuseUnfunded(phase, unserved)) {
         await begin(budget);
         return;
       }
@@ -591,7 +664,7 @@ async function runRepairRounds(launch: RunLaunch, begin: (budget: RepairBudget) 
       }
       await begin(budget);
       handed.set(next.member.name, new Map(next.queue.map((m) => [m.id, threadSignature(m)])));
-      await repairMember(phase, next.member, ms, { tokens, turns: budget.turns });
+      await repairMember(phase, next.member, ms, { tokens, turns: budget.turns, ...(attemptUsd !== undefined ? { usd: attemptUsd } : {}) });
     }
   }
 }

@@ -366,7 +366,8 @@ export function taskMarkdown(input: {
     input.budget === undefined
       ? "none"
       : `${formatUsd(input.budget)} (the run clean-stops when member spend${swarm ? " across the swarm" : ""} comes within ` +
-        `${formatUsd(budgetReserve(input.budget))} of it, the reserve kept for wrap-up; the reserve grows when many members are running)`;
+        `${formatUsd(budgetReserve(input.budget) + budgetRepairHold(input.budget))} of it: ${formatUsd(budgetReserve(input.budget))} kept for wrap-up, ` +
+        `which grows when many members are running, and ${formatUsd(budgetRepairHold(input.budget))} for one repair round after the stop)`;
   return [
     `# Horde run ${input.id}`,
     "",
@@ -505,6 +506,19 @@ const RESERVE_FLOOR_USD = 0.05;
  */
 export function budgetReserve(budget: number): number {
   return Math.min(budget / 2, Math.max(budget * RESERVE_FRACTION, RESERVE_FLOOR_USD));
+}
+
+/** Share of a `--budget` held back at the budget stop for one repair round. */
+const REPAIR_HOLD_FRACTION = 0.1;
+
+/**
+ * Dollars of a `--budget` kept for the repair round that follows a budget stop, so the blocking
+ * requests and unreviewed findings the stop leaves behind get one bounded pass (#232). Nothing is
+ * held when the repair phase is disabled.
+ */
+export function budgetRepairHold(budget: number): number {
+  if (Number(process.env.PI_HORDE_REPAIR_ROUNDS ?? 4) <= 0) return 0;
+  return budget * REPAIR_HOLD_FRACTION;
 }
 
 export function totalUsage(members: MemberState[]): UsageTotals {
@@ -827,7 +841,7 @@ function reportHeader(input: RunReportInput, now: number): string[] {
   if (input.model) lines.push(`Model: ${input.model}`);
   lines.push(
     `Usage: ${usageLine(usage)} cost` +
-      (input.budget === undefined ? "" : ` (budget ${formatUsd(input.budget)}, reserve ${formatUsd(budgetReserve(input.budget))})`),
+      (input.budget === undefined ? "" : ` (budget ${formatUsd(input.budget)}, reserve ${formatUsd(budgetReserve(input.budget))}, repair hold ${formatUsd(budgetRepairHold(input.budget))})`),
   );
   return lines;
 }
