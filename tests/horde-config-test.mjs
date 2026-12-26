@@ -182,12 +182,22 @@ if (process.argv.includes("--mode")) {
   const resumed = resumeRunArgs(cwd, {});
   assert.deepEqual(resumed.args.memberModels, [undefined, "local/small", "api/big", undefined]);
 
-  // a last member that owns a workstream is not also the verifier
+  // when the last member owns a workstream, the last member without one verifies
   const cwd2 = fs.mkdtempSync(path.join(os.tmpdir(), "horde-config-run-"));
   fs.writeFileSync(path.join(cwd2, "run.json"), JSON.stringify({ members: [{ workstream: "a" }, {}, { workstream: "c" }] }));
   const run2 = await launch(cwd2, "--config=run.json --budget=3 typed prompt");
   const start2 = run2.events.find((e) => e.action === "run-start").payload;
-  assert.equal(start2.verifier, undefined);
+  assert.equal(start2.verifier, "member-2");
+  assert.match(start2.roles[2], /^You own workstream 2 "c"/);
+  {
+    const { unownedRoles } = await jiti.import("../src/run/setup.ts");
+    const verifiers = (count, owners, noVerifier = false) => unownedRoles(count, owners, noVerifier).map((role) => (role.startsWith("You are the verifier") ? "v" : role === "" ? "-" : "?")).join("");
+    assert.equal(verifiers(4, [0, 3]), "--v-", "the last member without a workstream, wherever it sits");
+    assert.equal(verifiers(4, [0]), "---v");
+    assert.equal(verifiers(3, [0, 1, 2]), "---", "every member owns a workstream: nobody verifies");
+    assert.equal(verifiers(2, [0]), "--", "a run of two has no verifier");
+    assert.equal(verifiers(4, [0], true), "----", "noVerifier");
+  }
   assert.equal(start2.budget, 3);
   assert.equal(start2.memberModels, undefined);
   assert.match(run2.read("TASK.md"), /typed prompt/);

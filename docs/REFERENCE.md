@@ -195,9 +195,9 @@ flags. With no prompt anywhere, the workstreams joined are the task, as with `pl
 subcommand or `plan` cannot follow `--config`: the file sets them.
 
 A member with a `workstream` owns it and its seeded idea. A member without one is an ordinary
-member, and the last member still gets the verifier role when it has no workstream, the run has
-three or more members and `noVerifier` is not set. This differs from `plan`, where every member
-without a layer verifies.
+member, except the last such member, which gets the verifier role when the run has three or more
+members and `noVerifier` is not set. When every member owns a workstream nobody verifies. This
+differs from `plan`, where every member without a layer verifies.
 
 The run's model, used by the deliverable and post-mortem helpers and by every member without its
 own, is the session's. TASK.md and REPORT.md list the per-member models (`Member models: ...`),

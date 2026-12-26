@@ -94,6 +94,18 @@ export function defaultRoles(count: number, noVerifier: boolean): string[] {
   return roles;
 }
 
+/**
+ * Roles for the members a config file gave no workstream: the last of them verifies, once the run
+ * has at least three members and `noVerifier` is not set, and the others are ordinary members.
+ */
+export function unownedRoles(count: number, owners: number[], noVerifier: boolean): string[] {
+  const roles = Array.from({ length: count }, () => "");
+  const free = roles.map((_, index) => index).filter((index) => !owners.includes(index));
+  const last = free.at(-1);
+  if (count >= 3 && !noVerifier && last !== undefined) roles[last] = VERIFIER_ROLE;
+  return roles;
+}
+
 /** Write TASK.md and SYSTEM.md into the allocated run directory and build the run record. */
 export function createRun(
   ctx: ExtensionCommandContext,
@@ -110,7 +122,7 @@ export function createRun(
   const memberModels = parsed.memberModels?.some((entry) => entry !== undefined) ? parsed.memberModels : undefined;
   const roles =
     plan && plan.length > 0 && !sharesLayers(spec.hordes, plan, count)
-      ? assignRoles(plan, count, owners, owners && defaultRoles(count, parsed.noVerifier === true))
+      ? assignRoles(plan, count, owners, owners && unownedRoles(count, owners, parsed.noVerifier === true))
       : defaultRoles(count, parsed.noVerifier === true);
   const verifierIndex = roles.indexOf(VERIFIER_ROLE);
   const verifier = verifierIndex === -1 ? undefined : `member-${verifierIndex + 1}`;
