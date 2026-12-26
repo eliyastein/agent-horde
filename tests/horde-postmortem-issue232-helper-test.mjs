@@ -84,6 +84,12 @@ if (process.argv.includes("--tools")) {
   assert.equal(end.written, false);
   assert.match(end.error, /^post-mortem agent failed \(code 1\): Connection error/);
 
+  // ---- with no post-mortem at all, the report still says the deliverable failed ------------
+  process.env.PI_HORDE_POSTMORTEM = "off";
+  const c = await launch("alone");
+  delete process.env.PI_HORDE_POSTMORTEM;
+  assert.match(c.read("REPORT.md"), /^- deliverable: not written \(deliverable agent failed/m);
+
   console.log("PASS: horde-postmortem-issue232-helper-test");
   process.exit(0);
 }

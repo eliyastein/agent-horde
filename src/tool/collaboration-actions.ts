@@ -241,6 +241,13 @@ function publishArtifact(c: CollaborationCommand): EventDraft {
     throw new Error("horde: document artifacts require a document extension (.md, .txt, .rst, .adoc, .pdf); executable outputs require artifactKind=runnable");
   }
   if (supersedes && supersedes.hash === retained.hash) throw new Error(`horde: ${retained.path} is byte-identical to ${supersedes.id}; a replacement must change the file`);
+  // A republish that leaves out target= would mint a second id for the same file, and reviews and
+  // challenges then split between the two (#232). The refusal names the call that revises it.
+  const twin = existing || supersedes ? undefined : state.artifacts.find((a) =>
+    a.owner === ctx.actor && a.path === retained.path && (a.kind ?? "runnable") === kind && !artifactSuccessor(state.artifacts, a.id));
+  if (twin) {
+    throw new Error(`horde: you already published ${retained.path} as ${twin.id}; to publish its next revision pass target=${twin.id} revision=${twin.hash}`);
+  }
   const criteria = requireParam(p.criteria, "criteria", p.action);
   const dependencies = (p.dependsOn ?? []).map((target) => ({ target, revision: targetInfo(ctx, state, target).revision }));
   if (dependencies.some((d) => d.target === p.target)) throw new Error("horde: artifact cannot depend on itself");
