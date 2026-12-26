@@ -92,3 +92,33 @@ assert.equal(findings.findingReviewState({ ...entries[1], supersededBy: 99 }, st
 const selfReview = { ...state.reviews[0], target: `F${entries[9].id}`, revision: findings.findingRevision(entries[9]), actor: entries[9].author, unchecked: "" };
 assert.equal(findings.findingReviewState(entries[9], [selfReview]).status, "unreviewed");
 console.log(`PASS: review accounting regression (${cwd})`);
+
+// #232: a finding whose only current reviews are inconclusive is not counted as independently
+// reviewed, and its acceptance line says the reviewer could not check it.
+{
+  const cwd2 = fs.mkdtempSync(path.resolve(".tmp/horde-review-inconclusive-"));
+  const dir2 = initHordeDir(cwd2);
+  const id2 = "20261226-000001";
+  fs.mkdirSync(path.join(dir2, "runs", id2), { recursive: true });
+  await appendRunHeading(dir2, id2, "inconclusive review fixture");
+  const file = async (n) => (await findings.addFinding(dir2, id2, "member-1", `Surface ${n} conclusion at src/part-${n}.ts`, { concern: `part-${n}`, concernDef: `separate part ${n}`, concernNew: true })).finding;
+  const check = (actor, finding, verdict) => runCollaborationAction({ hordeDir: dir2, runId: id2, actor }, {
+    action: "review", target: `F${finding.id}`, revision: findings.findingRevision(finding),
+    checked: "read the source pack only", unchecked: "every live claim", verdict, support: "sourced", evidenceText: "fixture note", text: "bounded check",
+  });
+  const [only, mixed] = [await file(1), await file(2)];
+  await file(3);
+  await check("member-6", only, "inconclusive");
+  await check("member-6", mixed, "inconclusive");
+  await check("member-3", mixed, "partially-supports");
+  const entries2 = findings.listFindingsForRun(dir2, id2);
+  const state2 = collaborationState(dir2, id2);
+  assert.equal(findings.onlyInconclusive([]), false, "no review is unreviewed, not inconclusive");
+  const report2 = runReportMarkdown({ id: id2, prompt: "fixture", count: 6, startedAt: Date.now(), stopped: false, members, verifier: "member-6", outcome: "completed", findings: entries2, ideas: [], clusters: clusterFindings(entries2), claims: [], facts: [], scopedReviews: state2.reviews, reviewMessages: state2.messages });
+  assert.match(report2, /independent scoped review coverage: 1 of 3 current findings; 1 more has only an inconclusive review$/m);
+  const issues2 = freezeAcceptance(dir2, id2).issues;
+  assert.ok(issues2.some((s) => /^F1: reviewed inconclusively; the reviewer could not check the claim, so no independent support is established \(see V\d+\)$/.test(s)), issues2.join("\n"));
+  assert.ok(issues2.some((s) => /^F2: independently reviewed with limitations; full claim coverage is not established/.test(s)), "a partial review beside an inconclusive one is still a review with limitations");
+  assert.ok(issues2.some((s) => s.startsWith("F3: no independent review")));
+}
+console.log("PASS: horde-review-inconclusive");

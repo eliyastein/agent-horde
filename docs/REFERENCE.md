@@ -95,7 +95,8 @@ tools.
    `PI_HORDE_RUN` and `PI_HORDE_DIR` it inherited; Linux and macOS) is stopped and listed with the
    cleanup results, `SUMMARY.md` and `REPORT.md` are written, then a synthesis member writes `DELIVERABLE.md`
    and a read-only reviewer writes `POSTMORTEM.md`. The widget shows `synthesizing` until both
-   finish.
+   finish. A helper that fails leaves its failure line in the file, `written: false` and `error`
+   on its `phase-end` event, and `deliverable: not written` in `REPORT.md`.
 
 ### Stopping
 
@@ -580,7 +581,7 @@ carries a one-line diagnosis and, when generated, the post-mortem text.
 | `PI_HORDE_REPAIR_TURNS` | 40 | turn cap per attempt; an attempt still reading its inbox at the cap is stopped with `turns` |
 | `PI_HORDE_DELIVERABLE` | on | `off` skips the synthesis member |
 | `PI_HORDE_POSTMORTEM` | on | `off` skips the automatic post-mortem |
-| `PI_HORDE_POSTMORTEM_MS` | 300000 | post-mortem reviewer timeout |
+| `PI_HORDE_POSTMORTEM_MS` | 300000 | deliverable and post-mortem helper timeout. Unset, the 300000 base covers 100,000 inlined characters and grows in proportion past that; set, the value is flat |
 | `PI_HORDE_CLEANUP` | on | `off` skips resource teardown and leaves processes members started running |
 | `PI_HORDE_CONTEXT_CAP` | unset | member: set by the parent from `--context-cap`; the context size in tokens at which the member compacts |
 | `PI_HORDE_REMIND_CALLS` | 8 | member: tool calls between goal reminders; `0` disables |

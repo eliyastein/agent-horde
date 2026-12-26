@@ -61,6 +61,10 @@ export interface HordeRun extends MemberRunInfo {
   postmortem?: string | undefined;
   /** Generated merged task deliverable markdown. */
   deliverable?: string | undefined;
+  /** Why the deliverable helper produced nothing: `deliverable` then holds this line, not a deliverable. */
+  deliverableError?: string | undefined;
+  /** Why the post-mortem helper produced nothing. */
+  postmortemError?: string | undefined;
   deliverableAbort?: AbortController | undefined;
   /** Steps still running after members finished, e.g. ["deliverable", "post-mortem"]. */
   finalizing?: string[] | undefined;

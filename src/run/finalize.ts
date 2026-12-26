@@ -481,6 +481,13 @@ async function produceDeliverable(
 ): Promise<void> {
   run.deliverable = await runDeliverable(state, run);
   if (!run.deliverable) return;
+  if (run.deliverableError) {
+    // The helper failed: there is no prose to check, and DELIVERABLE.md says so in one line.
+    safeNotify(run, `horde ${run.id}: no deliverable was written (${run.deliverableError})`, "error");
+    writeRunFile(run, "DELIVERABLE.md", `${run.deliverableError}\n`);
+    run.deliverable = undefined;
+    return;
+  }
   // Objectively-wrong citations (a missing resource, a nonexistent path, or a V# reviewing a
   // different target or an earlier revision) are struck from the prose, not carried as an advisory
   // the deliverable keeps standing on.
@@ -620,10 +627,14 @@ async function synthesize(
     refreshRun(run);
   }
   run.deliverable = undefined;
+  run.deliverableError = undefined;
+  run.postmortemError = undefined;
   if (wantDeliverable) {
     await recordPhase(run, "deliverable", "start");
     await produceDeliverable(state, run, ledgers, reportInput.consistencyWarnings);
-    await recordPhase(run, "deliverable", "end", { written: Boolean(run.deliverable) });
+    await recordPhase(run, "deliverable", "end", {
+      written: Boolean(run.deliverable), ...(run.deliverableError ? { error: run.deliverableError } : {}),
+    });
   }
   if (wantPostmortem) {
     run.finalizing = ["post-mortem"];
@@ -633,9 +644,11 @@ async function synthesize(
   if (wantPostmortem) {
     await recordPhase(run, "post-mortem", "start");
     await producePostmortem(state, run, ledgers.facts);
-    await recordPhase(run, "post-mortem", "end", { written: Boolean(run.postmortem) });
+    await recordPhase(run, "post-mortem", "end", {
+      written: Boolean(run.postmortem) && !run.postmortemError, ...(run.postmortemError ? { error: run.postmortemError } : {}),
+    });
   }
-  if (!run.postmortem && !run.deliverable) return;
+  if (!run.postmortem && !run.deliverable && !run.deliverableError) return;
   try {
     if (run.postmortem) {
       fs.writeFileSync(path.join(run.runDir, "POSTMORTEM.md"), run.postmortem, "utf-8");
@@ -643,7 +656,7 @@ async function synthesize(
     fs.writeFileSync(
       path.join(run.runDir, "REPORT.md"),
       runReportMarkdown(
-        { ...reportInput, postmortem: run.postmortem, deliverable: run.deliverable },
+        { ...reportInput, postmortem: run.postmortem, deliverable: run.deliverable, deliverableError: run.deliverableError },
         now,
       ),
       "utf-8",
