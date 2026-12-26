@@ -9,6 +9,16 @@ post-mortem (#209).
 
 ### Changed
 
+- A budget stop is followed by one repair round (#232). `--budget` now stops discovery a further
+  10% below the ceiling and spends what is left on a single repair round: members answer the
+  blocking requests and review the findings the stop left open, each attempt capped in dollars
+  (`allowance.usd`, asked to wrap up about three turns before it, stopped at it with
+  `stopReason: "budget"`). Before, a budget stop skipped repair entirely: two budgeted runs each
+  froze acceptance with seven unreviewed findings, and one with four blocking challenges nobody
+  had answered. A run with a budget therefore gets about 10% less discovery for the same ceiling.
+  The round ends on a `stop-clean` or `stop-hard`, does not follow a user or deadline stop, and
+  is skipped when `PI_HORDE_REPAIR_ROUNDS=0`. TASK.md, `run-start` (`budgetRepairHold`), the
+  budget notice and REPORT.md's usage line state the hold.
 - A run's model and thinking level are fixed at launch (#232). Every member session uses the
   model the run recorded, as the deliverable and post-mortem helpers already did. Before, each
   member spawn read the parent session's current model, so switching model in pi mid-run gave a

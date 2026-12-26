@@ -13,7 +13,8 @@ const SCHEDULE_INTERVAL_MS = 30_000;
 const REVIEW_SETTLE_MS = 60_000;
 
 export function stopReason({ run, state }: RunLaunch): MemberState["repairStopReason"] {
-  if (run.stopped || run.userStop) return "user-stop";
+  // The repair round after a budget stop runs on a stopped run; any later stop ends it.
+  if ((run.stopped || run.userStop) && !run.budgetRepair) return "user-stop";
   if (state.disposed) return "disposed";
   if (run.controller.signal.aborted) return "master-abort";
   return undefined;
