@@ -32,8 +32,10 @@ export interface HordeRun extends MemberRunInfo {
   cleanStopLateHeld?: boolean | undefined;
   /** True once the stop granted its one-time window for a late solve to be validated. */
   solvedStopExtended?: boolean | undefined;
-  /** Model used for the run, for the generated report. */
+  /** `provider/id` of the session's model at launch; every member and helper of the run uses it. */
   model?: string | undefined;
+  /** The session's thinking level at launch; every member of the run uses it. */
+  thinkingLevel?: string | undefined;
   canary?: "ok" | "failed" | undefined;
   canaryError?: string | undefined;
   diagnosis?: string | undefined;
