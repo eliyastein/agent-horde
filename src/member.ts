@@ -33,6 +33,8 @@ export interface MemberState {
   repairStopReason?: "tokens" | "turns" | "time" | "budget" | "user-stop" | "disposed" | "master-abort";
   name: string;
   index: number;
+  /** The member's own model (`provider/id`) from a config file; absent for the run's model. */
+  model?: string | undefined;
   status: MemberStatus;
   currentTool?: string | undefined;
   currentArg?: string | undefined;

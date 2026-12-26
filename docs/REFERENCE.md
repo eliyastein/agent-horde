@@ -11,6 +11,7 @@ at one problem beat a single linear one: research, audits, design exploration, R
 /agent-horde [--dashboard[=<port>]] [--no-verifier] [--until-stop] [--budget=<usd>]
              [--context-cap=<tokens>] <count> <prompt>
 /agent-horde plan [--dashboard] <count> <layer; layer; ...>
+/agent-horde --config=<file.json> [flags] [prompt]   launch the run a JSON file describes
 /agent-horde --continue                              rerun the directory's last run
 /agent-horde status [target]
 /agent-horde stop-hard [target]                      SIGTERM, SIGKILL after 5s (alias: stop)
@@ -157,6 +158,53 @@ and a `member-continue` or `member-reset` event with `skipped: "budget"` record 
 and the estimate, and SUMMARY.md counts it. A repair phase that follows a normal end of
 discovery makes the same comparison before each attempt: when it fails, no further attempt starts and a `repair-skipped` event with reason
 `run-budget` names the members left unserved.
+
+`--config=<file.json>` launches the run a JSON file describes. The path is relative to the
+working directory.
+
+```json
+{
+  "prompt": "audit the HTTP handlers under src/api",
+  "untilStop": true,
+  "budget": 5,
+  "contextCap": 100000,
+  "dashboard": true,
+  "members": [
+    { "workstream": "authentication and sessions" },
+    { "workstream": "billing endpoints", "model": "deepseek/deepseek-flash" },
+    { "model": "local/qwen" },
+    {}
+  ]
+}
+```
+
+| key | value |
+| --- | --- |
+| `prompt` | the task; or `promptFile`, a path relative to the config file. Not both |
+| `count` | members, 1 to 12; defaults to the length of `members`, and may exceed it |
+| `dashboard` | `true`, `false` or a port |
+| `untilStop`, `noVerifier` | `true` or `false` |
+| `budget` | dollars |
+| `contextCap` | tokens |
+| `members` | array; entry N configures member-N. `{}` is a member with no settings |
+| `members[].model` | `provider/id` as `pi --list-models` shows it; absent for the session's model |
+| `members[].workstream` | the member's own part of the task, as a `plan` layer is |
+
+A launch flag given next to `--config` wins over the file, and so does a prompt typed after the
+flags. With no prompt anywhere, the workstreams joined are the task, as with `plan`. A count, a
+subcommand or `plan` cannot follow `--config`: the file sets them.
+
+A member with a `workstream` owns it and its seeded idea. A member without one is an ordinary
+member, and the last member still gets the verifier role when it has no workstream, the run has
+three or more members and `noVerifier` is not set. This differs from `plan`, where every member
+without a layer verifies.
+
+The run's model, used by the deliverable and post-mortem helpers and by every member without its
+own, is the session's. TASK.md and REPORT.md list the per-member models (`Member models: ...`),
+`run-start` records them as `memberModels`, and `--continue` reruns each member on the model it
+had. The file is checked before anything is spawned: an unknown key, a wrong type, a model pi
+does not list, more `members` than `count`, or `hordes` (a config file describes one horde) stops
+the launch with the file and the reason. PI_HORDE_* variables are not read from the file.
 
 `--context-cap=<tokens>` (opt-in) makes every member compact its own context once it passes that
 many tokens. pi compacts only when the context comes within `compaction.reserveTokens` of the
@@ -599,6 +647,7 @@ registers the `/agent-horde` command, the report renderer, and the shutdown hook
 ```
 index.ts              entry point: member tool or parent command, by PI_HORDE_MEMBER
 args.ts               /agent-horde argument parsing and usage text
+config.ts             `--config`: reads and checks a run's JSON config file
 format.ts             shared text, time, token, and error formatting
 member.ts             member process spawn, event log parsing, child tracking
 prompt.ts             member system prompt, TASK.md, SUMMARY.md, REPORT.md, status text

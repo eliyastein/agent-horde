@@ -4,6 +4,17 @@ Notable changes to agent-horde. The format follows Keep a Changelog; versions fo
 
 ## [Unreleased]
 
+### Added
+
+- `/agent-horde --config=<file.json>` launches the run a JSON file describes (#221). Top-level
+  keys mirror the launch flags (`prompt` or `promptFile`, `count`, `dashboard`, `untilStop`,
+  `budget`, `contextCap`, `noVerifier`), and `members` is an array whose entry N gives member-N
+  its own `model` (`provider/id`) and `workstream`. Members without a model run on the session's
+  model, and `--continue` keeps each member's model. A launch flag or a prompt typed next to
+  `--config` wins over the file. An unknown key, a model pi does not list, or `hordes` stops the
+  launch before anything is spawned. TASK.md, REPORT.md and the `run-start` event list the
+  per-member models.
+
 ## [0.10.0] - 2026-12-26
 
 Thanks to @Rishabh4453 for contributing the three review-state fixes from the #207

@@ -41,11 +41,16 @@ export function sharesLayers(hordes: number, plan: string[] | undefined, count: 
   return hordes > 1 && plan !== undefined && plan.length > 0 && plan.length < count;
 }
 
-export function planMarkdown(id: string, layers: string[], count: number, shared = false): string {
+/** The 0-based member that owns plan layer `index`: the config file's choice, else round-robin. */
+function layerOwner(index: number, count: number, owners: number[] | undefined): number {
+  return owners?.[index] ?? index % count;
+}
+
+export function planMarkdown(id: string, layers: string[], count: number, shared = false, owners?: number[]): string {
   const header = shared
     ? `${layers.length} workstream(s) shared by all ${count} members; split the work through ideas.`
     : `${layers.length} workstreams across ${count} members.`;
-  const owner = (index: number): string => (shared ? "shared by all members" : `owner member-${(index % count) + 1}`);
+  const owner = (index: number): string => (shared ? "shared by all members" : `owner member-${layerOwner(index, count, owners) + 1}`);
   return [
     `# Plan ${id}`,
     "",
@@ -56,20 +61,24 @@ export function planMarkdown(id: string, layers: string[], count: number, shared
   ].join("\n");
 }
 
-/** Per-member instruction for a partitioned run. */
-export function assignRoles(plan: string[], count: number): string[] {
+/**
+ * Per-member instruction for a partitioned run. `plan` deals the layers round-robin and a member
+ * left without one verifies. A config file names each layer's owner (`owners`): there a member
+ * without a workstream is an ordinary member, and `unowned` is the role each such member gets.
+ */
+export function assignRoles(plan: string[], count: number, owners?: number[], unowned?: string[]): string[] {
   const roles: string[] = [];
   for (let i = 0; i < count; i++) {
     const owned = plan
       .map((layer, index) => ({ layer, index }))
-      .filter((entry) => entry.index % count === i);
+      .filter((entry) => layerOwner(entry.index, count, owners) === i);
     if (owned.length > 0) {
       roles.push(
         `You own workstream ${owned.map((entry) => `${entry.index + 1} "${entry.layer}"`).join(", ")}. ` +
           `Work only on your workstream; do not duplicate another member's.`,
       );
     } else {
-      roles.push(VERIFIER_ROLE);
+      roles.push(unowned ? (unowned[i] ?? "") : VERIFIER_ROLE);
     }
   }
   return roles;
@@ -97,9 +106,11 @@ export function createRun(
   const startedAt = Date.now();
   fs.mkdirSync(path.join(runDir, "sessions"), { recursive: true });
   const model = ctx.model ? `${ctx.model.provider}/${ctx.model.id}` : undefined;
+  const owners = parsed.planOwners;
+  const memberModels = parsed.memberModels?.some((entry) => entry !== undefined) ? parsed.memberModels : undefined;
   const roles =
     plan && plan.length > 0 && !sharesLayers(spec.hordes, plan, count)
-      ? assignRoles(plan, count)
+      ? assignRoles(plan, count, owners, owners && defaultRoles(count, parsed.noVerifier === true))
       : defaultRoles(count, parsed.noVerifier === true);
   const verifierIndex = roles.indexOf(VERIFIER_ROLE);
   const verifier = verifierIndex === -1 ? undefined : `member-${verifierIndex + 1}`;
@@ -107,7 +118,7 @@ export function createRun(
   fs.writeFileSync(
     path.join(runDir, "TASK.md"),
     taskMarkdown({
-      id, prompt, count, model, thinkingLevel: ctx.thinkingLevel, startedAt, verifier, untilStop: parsed.untilStop,
+      id, prompt, count, model, memberModels, thinkingLevel: ctx.thinkingLevel, startedAt, verifier, untilStop: parsed.untilStop,
       budget: parsed.budget, contextCap: parsed.contextCap, swarm,
       repairCaps: { ...repairFloors(), turns: repairTurnCap() },
     }),
@@ -127,6 +138,7 @@ export function createRun(
       ...(parsed.untilStop ? { untilStop: true } : {}),
       ...(parsed.budget !== undefined ? { budget: parsed.budget } : {}),
       ...(parsed.contextCap !== undefined ? { contextCap: parsed.contextCap } : {}),
+      ...(memberModels ? { memberModels: memberModels.map((entry) => entry ?? null) } : {}),
     },
   });
   const run: HordeRun = {
@@ -135,7 +147,7 @@ export function createRun(
     hordes: spec.hordes,
     slice: spec.slice,
     siblings: spec.siblings,
-    members: Array.from({ length: count }, (_, i) => newMemberState(i + 1)),
+    members: Array.from({ length: count }, (_, i) => ({ ...newMemberState(i + 1), model: memberModels?.[i] })),
     controller: new AbortController(),
     controllers: new Map(),
     procs: new Map(),
@@ -150,6 +162,7 @@ export function createRun(
     model,
     thinkingLevel: ctx.thinkingLevel,
     plan,
+    planOwners: owners,
     verifier,
     untilStop: parsed.untilStop === true ? true : undefined,
     budget: parsed.budget,
@@ -186,12 +199,12 @@ export async function seedRun(run: HordeRun): Promise<void> {
   await appendRunHeading(hordeDir, id, run.prompt);
   if (!plan || plan.length === 0) return;
   const shared = sharesLayers(run.hordes ?? 1, plan, count);
-  fs.writeFileSync(path.join(run.runDir, "PLAN.md"), planMarkdown(id, plan, count, shared), "utf-8");
+  fs.writeFileSync(path.join(run.runDir, "PLAN.md"), planMarkdown(id, plan, count, shared, run.planOwners), "utf-8");
   const seeded = await seedPlan(hordeDir, plan);
   // A shared layer has no single owner: its seeded idea stays open for members to split.
   if (shared) return;
   for (const [index, idea] of seeded.entries()) {
-    const owner = `member-${(index % count) + 1}`;
+    const owner = `member-${layerOwner(index, count, run.planOwners) + 1}`;
     try {
       await claimIdea(hordeDir, owner, idea.id, { checkOverlap: false });
     } catch {
@@ -227,7 +240,7 @@ export function resumeRunArgs(
   const latest = ids.at(-1);
   if (latest === undefined) return { error: "no previous run in this directory to continue" };
   if (/-h\d/.test(latest)) return { error: `the last run (${latest}) was a swarm; --continue does not yet support swarms` };
-  type PersistedLaunch = { dashboard?: DashboardOption; untilStop?: boolean; budget?: number; contextCap?: number };
+  type PersistedLaunch = { dashboard?: DashboardOption; untilStop?: boolean; budget?: number; contextCap?: number; memberModels?: Array<string | null> };
   let settings: { prompt?: unknown; roles?: unknown; launch?: PersistedLaunch };
   try {
     const manifest = JSON.parse(fs.readFileSync(path.join(runsDir, latest, "MANIFEST.json"), "utf-8")) as { settings?: typeof settings };
@@ -259,6 +272,10 @@ export function resumeRunArgs(
     ...(untilStop ? { untilStop: true } : {}),
     ...(budget !== undefined ? { budget } : {}),
     ...(contextCap !== undefined ? { contextCap } : {}),
+    // The roster includes each member's model: member-N of the continued run runs on what it ran on.
+    ...(Array.isArray(prior.memberModels) && prior.memberModels.length === count
+      ? { memberModels: prior.memberModels.map((entry) => (typeof entry === "string" ? entry : undefined)) }
+      : {}),
   };
   return { args, planned };
 }

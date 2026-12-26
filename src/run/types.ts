@@ -40,6 +40,8 @@ export interface HordeRun extends MemberRunInfo {
    * True while the one repair round that follows a budget stop is running: the run counts as
    * stopped everywhere else, and the round ends at once when the user stops the run again.
    */
+  /** 0-based owner of each plan layer when a config file assigned them; absent for round-robin. */
+  planOwners?: number[] | undefined;
   budgetRepair?: boolean | undefined;
   canary?: "ok" | "failed" | undefined;
   canaryError?: string | undefined;
