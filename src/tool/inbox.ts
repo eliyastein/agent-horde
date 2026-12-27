@@ -113,11 +113,24 @@ export function registerInbox(pi: ExtensionAPI, ctx: EventContext): void {
   pi.on("turn_end", boundary);
   pi.on("agent_before_settle", boundary);
   pi.on("session_compact", () => { epoch = randomUUID(); staged.clear(); });
+  // A resumed session's branch still holds the entries its earlier attempt receipted. The ledger
+  // knows those, so only an insertion it has no record of is written (#232).
+  const recorded = (state: CollaborationState, customType: string, delivery: Delivery): boolean =>
+    customType === OPERATOR_ENTRY
+      ? state.operatorMessages.some((m) => m.id === delivery.id && m.deliveries[`${ctx.actor}:${delivery.key}`] !== undefined)
+      : state.messages.some((m) => m.id === delivery.id && m.deliveries[delivery.key] !== undefined);
   pi.on("turn_start", async (_event, piCtx) => {
+    let state: CollaborationState | undefined;
     for (const entry of piCtx.sessionManager.getBranch()) {
       if (entry.type !== "custom_message" || (entry.customType !== PEER_ENTRY && entry.customType !== OPERATOR_ENTRY)) continue;
       const deliveries = (entry.details as { deliveries?: Delivery[] } | undefined)?.deliveries ?? [];
-      for (const delivery of deliveries) await receipt(entry.customType, delivery, entry.id);
+      for (const delivery of deliveries) {
+        const key = `${delivery.id}:${delivery.key}`;
+        if (receipted.has(key)) continue;
+        state ??= collaborationState(ctx.hordeDir, ctx.runId);
+        if (recorded(state, entry.customType, delivery)) receipted.add(key);
+        else await receipt(entry.customType, delivery, entry.id);
+      }
     }
   });
 }

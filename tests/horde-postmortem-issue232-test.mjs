@@ -68,6 +68,32 @@ try {
   assert.ok(idle.get("agent_before_settle")(base), "second extra turn");
   await send();
   assert.equal(idle.get("agent_before_settle")(base), undefined, "the limit holds for a finishing session");
+
+  // A resumed session's branch holds the entries its earlier attempt already receipted. The new
+  // attempt writes a receipt only for an insertion the ledger has no record of.
+  const { readEvents, transactEvent } = await jiti.import("../src/ledger/events.ts");
+  const receipts = () => readEvents(hordeDir, runId).filter((e) => e.action === "inbox-delivered" || e.action === "tell-delivered").length;
+  const branchOf = (insertions) => ({ sessionManager: { getBranch: () => insertions.flatMap((i, n) => i.entries.map((e, k) => ({ ...e, id: `entry-${n}-${k}` }))) } });
+  await transactEvent(ctx("operator", "operator"), "tell", (_events, seq) => ({
+    payload: { operatorMessage: { id: `O${seq}`, to: ["member-1"], text: "narrow the scope", createdAt: new Date().toISOString(), deliveries: {} } },
+  }));
+  const first = hooks("first");
+  const one = first.get("turn_end")(working);
+  assert.deepEqual(one.entries.map((e) => e.customType), ["horde-operator", "horde-inbox"]);
+  const before = receipts();
+  await first.get("turn_start")({}, branchOf([one]));
+  const written = receipts() - before;
+  assert.equal(written, ids(one).length, "each insertion is receipted once");
+  await first.get("turn_start")({}, branchOf([one]));
+  assert.equal(receipts() - before, written, "the same attempt does not receipt twice");
+
+  const resumed = hooks("second");
+  await resumed.get("turn_start")({}, branchOf([one]));
+  assert.equal(receipts() - before, written, "a resumed attempt writes nothing for entries already receipted");
+  await send();
+  const two = resumed.get("turn_end")(working);
+  await resumed.get("turn_start")({}, branchOf([one, two]));
+  assert.equal(receipts() - before, written + ids(two).length, "its own insertions are receipted");
 } finally {
   delete process.env.PI_HORDE_INBOX_TURNS;
 }
