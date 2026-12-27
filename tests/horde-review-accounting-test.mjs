@@ -118,7 +118,7 @@ console.log(`PASS: review accounting regression (${cwd})`);
   assert.match(report2, /independent scoped review coverage: 1 of 3 current findings; 1 more has only an inconclusive review$/m);
   const issues2 = freezeAcceptance(dir2, id2).issues;
   assert.ok(issues2.some((s) => /^F1: reviewed inconclusively; the reviewer could not check the claim, so no independent support is established \(see V\d+\)$/.test(s)), issues2.join("\n"));
-  assert.ok(issues2.some((s) => /^F2: independently reviewed with limitations; full claim coverage is not established/.test(s)), "a partial review beside an inconclusive one is still a review with limitations");
+  assert.ok(issues2.some((s) => s.startsWith("F2: independently reviewed with limitations; full claim coverage is not established")), "a partial review beside an inconclusive one is still a review with limitations");
   assert.ok(issues2.some((s) => s.startsWith("F3: no independent review")));
 }
 console.log("PASS: horde-review-inconclusive");
