@@ -38,6 +38,9 @@ Notable changes to agent-horde. The format follows Keep a Changelog; versions fo
   earlier session received (#232). The resumed session's history still holds those insertions,
   and each one was recorded again under the new attempt in one burst. One member logged 293
   delivery receipts for 37 messages, part of them from this.
+- A clean stop requested after every member has exited ends at once (#244). When an answer was
+  validated just after the last exit, the stop kept its 90 second deadline, then recorded a
+  `stop-hard` and told the user it was terminating members that were already down.
 
 ## [0.10.0] - 2026-12-26
 

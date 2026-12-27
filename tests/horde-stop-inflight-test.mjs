@@ -88,6 +88,23 @@ if (process.argv.includes("--mode")) {
   const exit = all.find((e) => e.action === "member-exit");
   assert.equal(exit.payload.status, "done", JSON.stringify(exit.payload));
 
+  // ---- a stop requested after the last exit has nobody to wait for (#244) -------------------
+  const newRun = (extra) => ({
+    id: "late", horde: 1, hordeDir: path.join(cwd, ".horde"), runDir: dir, ui, controller: new AbortController(),
+    controllers: new Map(), procs: new Map(), cleanStopNames: [], members: [slot("member-1", { status: "done" })], ...extra,
+  });
+  const everyone = { kind: "all" };
+  const late = newRun();
+  await controls.requestCleanStop(late, everyone, ctx, { label: "solved", graceMs: 60_000 });
+  assert.equal(late.cleanStopTimer, undefined, "no deadline is left to hard-stop members that are down");
+  assert.equal(late.cleanStopUntil, undefined);
+  assert.equal(late.stopped, true, "the run still counts as stopped");
+  assert.match(notifications.at(-1), /solved: every member has already exited/);
+  const busy = newRun({ procs: new Map([["member-1", { exitCode: null, signalCode: null, kill() {} }]]) });
+  await controls.requestCleanStop(busy, everyone, ctx, { label: "solved", graceMs: 60_000 });
+  assert.ok(busy.cleanStopTimer, "a member that is still up keeps its deadline");
+  clearTimeout(busy.cleanStopTimer);
+
   console.log("PASS: horde-stop-inflight-test");
   process.exit(0);
 }
