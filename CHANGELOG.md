@@ -34,6 +34,11 @@ Notable changes to agent-horde. The format follows Keep a Changelog; versions fo
   is stated once. Before, the guidance described the two fields by example, and the reviewers in
   a run filed every caveat on the same side: all under `limits` in one run, including a gap
   inside a claim, and all under `unchecked` in the next, including findings reproduced in full.
+- An `unchecked` text counts as "nothing unchecked" only when its opening clause is that
+  declaration ("none", "nothing in the claim is unchecked") (#210). Before, the words "nothing" or
+  "none" followed anywhere by "unchecked", "unverified" or "left" graded the review as full
+  coverage, so an entry quoting a claim sentence such as "None of the routes enforce auth" as left
+  unverified, or a gap followed by "nothing else left", was read as no gap.
 
 ### Fixed
 

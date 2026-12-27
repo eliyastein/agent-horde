@@ -60,6 +60,12 @@ assert.equal(hasUncheckedScope("nothing unchecked"), false);
 assert.equal(hasUncheckedScope("Nothing inside the stated claim is unchecked."), false);
 assert.equal(hasUncheckedScope("the 2019 filing date was not independently cross-checked"), true);
 assert.equal(hasUncheckedScope("live reachability remains unchecked"), true);
+// #210: reviewers quote the claim sentence a gap leaves unverified, so a negation counts only as the opening clause.
+assert.equal(hasUncheckedScope("Nothing in the F12 claim remains unchecked"), false);
+assert.equal(hasUncheckedScope("none is left unchecked"), false);
+assert.equal(hasUncheckedScope('"None of the routes enforce auth" is left unverified'), true);
+assert.equal(hasUncheckedScope("the replay was not run; nothing else left"), true);
+assert.equal(hasUncheckedScope("the claim that nothing is cached was left unverified"), true);
 
 // REPORT's coverage line now counts the negation-prose reviews as full-scope, not limited.
 const entries = findings.listFindingsForRun(hordeDir, id);
