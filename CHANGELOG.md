@@ -44,6 +44,9 @@ Notable changes to agent-horde. The format follows Keep a Changelog; versions fo
 - The `--sauron` worker is asked to record its work 60 seconds before its final window closes
   (#244): it gets the wrap-up message, tools other than `horde` are refused, and queued tasks are
   cancelled. Before, it was killed at the end of the window with nothing filed.
+- A clean stop requested after every member has exited ends at once (#244). When an answer was
+  validated just after the last exit, the stop kept its 90 second deadline, then recorded a
+  `stop-hard` and told the user it was terminating members that were already down.
 
 ## [0.10.0] - 2026-12-26
 
