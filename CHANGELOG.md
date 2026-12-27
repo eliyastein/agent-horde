@@ -34,6 +34,10 @@ Notable changes to agent-horde. The format follows Keep a Changelog; versions fo
 - The note a reviewer gets after correcting an artifact names at most eight of the findings the
   artifact depends on, then gives a count of the rest (#232). A correction on a roster that
   depended on 23 findings named all 23.
+- A resumed member session no longer writes a second delivery receipt for every message its
+  earlier session received (#232). The resumed session's history still holds those insertions,
+  and each one was recorded again under the new attempt in one burst. One member logged 293
+  delivery receipts for 37 messages, part of them from this.
 
 ## [0.10.0] - 2026-12-26
 
