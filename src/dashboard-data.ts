@@ -148,6 +148,7 @@ function validRunId(runId: string): string {
 }
 
 function validMember(name: string): string {
+  if (name === "sauron") return name;
   const match = MEMBER_RE.exec(name);
   const index = match ? Number(match[1]) : 0;
   if (index < 1 || index > MAX_MEMBERS) throw new DashboardError(400, `invalid member: ${name}`);
@@ -580,6 +581,8 @@ function memberNamesOnDisk(runDir: string): string[] {
 // ---------------------------------------------------------------------------
 
 export interface RunOverviewVm {
+  watcher?: string | undefined;
+  watcherLog?: boolean;
   id: string;
   active: boolean;
   runDirMissing: boolean;
@@ -645,14 +648,30 @@ function liveOverview(src: DashboardSource, live: LiveRun): RunOverviewVm {
     canaryError: live.canaryError,
     diagnosis: live.diagnosis,
     counts: statusCounts(live.members),
-    totals: totalUsage(live.members),
+    watcher: live.sauron?.line,
+    watcherLog: !!live.sauron && fs.existsSync(path.join(live.runDir, "sauron.log")),
+    totals: totalUsage(live.members, live.sauron?.member),
     members,
     files: dirOk ? runFilePresence(live.runDir) : runFilePresence("/nonexistent"),
     unmappedSessions: dirOk ? listSessionFiles(path.join(live.runDir, "sessions")) : [],
   };
 }
 
+function diskWatcher(runDir: string) {
+  const raw = readOptional(path.join(runDir, "sauron.json"));
+  if (!raw) return undefined;
+  try {
+    const row = JSON.parse(raw);
+    if (typeof row?.line === "string" && Number.isFinite(row.turns) &&
+        USAGE_KEYS.every((key) => Number.isFinite(row.usage?.[key]))) {
+      return { line: String(row.line), turns: Number(row.turns), usage: row.usage as ReturnType<typeof emptyUsage> };
+    }
+  } catch { /* Partial or malformed snapshot. */ }
+  return undefined;
+}
+
 function diskOverview(runId: string, runDir: string): RunOverviewVm {
+  const watcher = diskWatcher(runDir);
   const task = parseTaskMarkdown(readOptional(path.join(runDir, "TASK.md")) ?? "");
   const members = memberNamesOnDisk(runDir).map((name) => diskMemberRow(runDir, name));
   const cleanStop = readCleanStop(runDir);
@@ -674,7 +693,9 @@ function diskOverview(runId: string, runDir: string): RunOverviewVm {
       ?.split("\n")
       .filter((line) => line.startsWith("- layer ")),
     counts: statusCounts(members.map((m) => ({ status: m.status === "unknown" ? "failed" : m.status }))),
-    totals: sumUsage(members),
+    watcher: watcher?.line,
+    watcherLog: !!watcher && fs.existsSync(path.join(runDir, "sauron.log")),
+    totals: sumUsage(watcher ? [...members, watcher] : members),
     members,
     files: runFilePresence(runDir),
     unmappedSessions: listSessionFiles(path.join(runDir, "sessions")),
@@ -729,7 +750,7 @@ export function loadMemberDetail(
   validMember(name);
   const runDir = runDirFor(src, runId);
   const live = activeIf(src, runId);
-  const state = live?.members.find((m) => m.name === name);
+  const state = name === "sauron" ? live?.sauron?.member : live?.members.find((m) => m.name === name);
   if (live && !state) throw new DashboardError(404, `run ${runId} has no ${name}`);
   if (!live && !fs.existsSync(path.join(runDir, `${name}.log`))) {
     throw new DashboardError(404, `run ${runId} has no ${name}`);
@@ -840,7 +861,9 @@ export interface SessionsVm {
 export function listRunSessions(src: DashboardSource, runId: string): SessionsVm {
   const runDir = runDirFor(src, runId);
   const flat = listSessionFiles(path.join(runDir, "sessions"));
-  const perMember = memberNamesOnDisk(runDir).flatMap((member) =>
+  const names = memberNamesOnDisk(runDir);
+  if (fs.existsSync(memberSessionDir(runDir, "sauron"))) names.push("sauron");
+  const perMember = names.flatMap((member) =>
     listSessionFiles(memberSessionDir(runDir, member)).map((info) => ({ ...info, member })),
   );
   return { runId, files: [...perMember, ...flat] };
@@ -969,6 +992,7 @@ interface FindingClusterVm {
 }
 
 export interface FindingsVm {
+  watcherPost?: string;
   run: RunFilter;
   view: "list" | "clusters";
   findings: FindingEntry[];
@@ -1005,7 +1029,10 @@ export function loadFindings(
     const check = findingReviewState(f, state?.reviews, state?.messages);
     return [f.id, `${check.status}${check.reviews.length ? ` (${check.reviews.map((r) => `${r.id}:${r.support}`).join(", ")})` : ""}`];
   }));
-  return { run, view, findings, clusters, open, reviewStates };
+  const watcherPost = run !== "all" && fs.existsSync(path.join(paths.runs, run, "sauron.log"))
+    ? listBoard(ledgers).reverse().find((entry) => entry.runId === run && entry.author === "sauron")
+    : undefined;
+  return { run, view, findings, clusters, open, reviewStates, ...(watcherPost ? { watcherPost: watcherPost.text } : {}) };
 }
 
 const CLAIM_STATE_ORDER: ClaimState[] = ["open", "confirmed", "contested", "unverified", "retracted", "superseded"];

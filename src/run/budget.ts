@@ -6,7 +6,7 @@ import type { HordeState, Swarm } from "./types.js";
 
 /** Dollars the swarm's members have spent over every session, replaced ones included. */
 export function swarmSpend(swarm: Pick<Swarm, "runs">): number {
-  return swarm.runs.reduce((sum, run) => sum + totalUsage(run.members).cost, 0);
+  return swarm.runs.reduce((sum, run) => sum + totalUsage(run.members, run.sauron?.member).cost, 0);
 }
 
 /** Turns a live member is expected to spend recording its work once a clean stop is requested. */
@@ -84,6 +84,7 @@ export function checkBudget(launch: { state: HordeState; swarm: Swarm; ctx: Exte
     "warning",
   );
   for (const run of swarm.runs) {
+    run.sauron?.stop();
     if (run.stopped || run.reported || run.finalized) continue;
     void requestCleanStop(run, { kind: "all" }, ctx, { postmortem: false, label: "budget" });
   }

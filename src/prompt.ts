@@ -18,6 +18,7 @@ import type { MemberReset, MemberState, MemberUsage, SiblingHorde } from "./memb
 export type ReportResource = ResourceEntry & { citedBy?: string[] | undefined };
 
 export interface RunSummaryInput {
+  sauron?: { member: MemberState; line: string; results: string[] };
   id: string;
   prompt: string;
   count: number;
@@ -530,7 +531,8 @@ export function budgetRepairHold(budget: number): number {
   return budget * REPAIR_HOLD_FRACTION;
 }
 
-export function totalUsage(members: MemberState[]): UsageTotals {
+export function totalUsage(members: MemberState[], watcher?: MemberState): UsageTotals {
+  if (watcher) members = [...members, watcher];
   return sumUsage(members.map((m) => ({ turns: m.lifetimeTurns ?? m.turns, usage: m.lifetime })));
 }
 
@@ -656,9 +658,19 @@ export function runEndSentence(run: RunSummaryInput): string {
   return parts.join(" ");
 }
 
+/** Keep interventions visible without counting a worker response as reviewed evidence. */
+function watcherSection(run: RunSummaryInput): string[] {
+  if (!run.sauron) return [];
+  const lines = ["", "## Sauron", "", run.sauron.line];
+  if (run.sauron.results.length) {
+    lines.push("", "Worker summaries (see findings for evidence and review status):", "", ...run.sauron.results);
+  }
+  return lines;
+}
+
 export function summaryMarkdown(run: RunSummaryInput, now: number = Date.now()): string {
   const counts = statusCounts(run.members);
-  const usage = totalUsage(run.members);
+  const usage = totalUsage(run.members, run.sauron?.member);
   const end = ` ${runEndSentence(run)}`;
   const lines = [
     `# Horde run ${run.id}`,
@@ -670,6 +682,7 @@ export function summaryMarkdown(run: RunSummaryInput, now: number = Date.now()):
     `Totals: ${usageLine(usage)}`,
     "",
   ];
+  lines.push(...watcherSection(run));
   const findings = run.findings ?? [];
   const ideas = run.ideas ?? [];
   const haveLedger = findings.length > 0 || ideas.length > 0;
@@ -687,7 +700,7 @@ export function reportText(
   now: number = Date.now(),
 ): string {
   const counts = statusCounts(run.members);
-  const usage = totalUsage(run.members);
+  const usage = totalUsage(run.members, run.sauron?.member);
   const failed = run.members.filter((m) => m.status === "failed");
   const failedNote = failed.length
     ? ` (${failed.map((m) => `${m.name}: ${oneLine(m.error ?? "unknown", 60)}`).join("; ")})`
@@ -776,12 +789,13 @@ export function formatStatusReport(run: RunSummaryInput, now: number = Date.now(
     `horde ${run.id}  ${counts.running + counts.starting} running  ${counts.done} done` +
       `  ${counts.failed} failed  ${counts.stopped} stopped  ${formatElapsed(now - run.startedAt)}`,
   ];
+  if (run.sauron) lines.push(run.sauron.line);
   if (run.cleanStopUntil !== undefined) {
     const left = Math.max(0, Math.ceil((run.cleanStopUntil - now) / 1000));
     lines.push(`clean stop requested: members wrap up now, hard stop in ${left}s`);
   }
   if (run.budget !== undefined) {
-    lines.push(`budget: ${formatUsd(totalUsage(run.members).cost)} of ${formatUsd(run.budget)} spent`);
+    lines.push(`budget: ${formatUsd(totalUsage(run.members, run.sauron?.member).cost)} of ${formatUsd(run.budget)} spent`);
   }
   for (const m of run.members) {
     lines.push(
@@ -840,7 +854,7 @@ export interface RunReportInput extends RunSummaryInput {
 
 function reportHeader(input: RunReportInput, now: number): string[] {
   const counts = statusCounts(input.members);
-  const usage = totalUsage(input.members);
+  const usage = totalUsage(input.members, input.sauron?.member);
   const lines: string[] = [
     `# Run report ${input.id}`,
     "",
@@ -1204,6 +1218,7 @@ export function runReportMarkdown(input: RunReportInput, now: number = Date.now(
     ...findingDiagnosis(input),
     ...memberDiagnosis(input),
     ...ledgerDiagnosis(input, supersededBy),
+    ...watcherSection(input),
     ...coverageSection(input),
     ...claimsSection(input),
     ...findingsSection(input, supersededBy),

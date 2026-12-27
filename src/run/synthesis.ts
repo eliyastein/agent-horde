@@ -237,6 +237,10 @@ export function deliverableTask(run: HordeRun): string {
     `their uncertainty. Do not impose a fixed report skeleton, and drop any metadata that does`,
     `not fit this task.`,
     ``,
+    ...(run.sauron?.results.length ? [
+      "Consider relevant results from the Sauron section of REPORT.md. Cross-check against the frozen ledgers.",
+      "Treat worker summaries and board posts as unverified leads unless supported by recorded evidence.",
+    ] : []),
     `Ground the deliverable in current-revision reviews and evidence in COLLABORATION.md and`,
     `ACCEPTANCE.json. Separate full-scope support, limited/inconclusive checks, disputes, and`,
     `unreviewed claims. A tested mechanism does not establish unchecked reachability or impact.`,

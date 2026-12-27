@@ -533,6 +533,7 @@ function overviewHeader(vm: RunOverviewVm): string {
     rows.push(["clean stop", e(`${left}${who}`)]);
   }
   if (vm.budget !== undefined) rows.push(["budget", `${cost(vm.totals.cost)} of ${cost(vm.budget)} spent`]);
+  if (vm.watcher) rows.push(["watcher", vm.watcherLog ? link(memberHref(vm.id, "sauron"), vm.watcher) : e(vm.watcher)]);
   if (vm.canary) rows.push(["canary", e(vm.canary + (vm.canaryError ? ` (${vm.canaryError})` : ""))]);
   if (vm.diagnosis) rows.push(["diagnosis", e(vm.diagnosis)]);
   if (vm.plan && vm.plan.length > 0) rows.push(["plan", pre(vm.plan.join("\n"))]);
@@ -749,7 +750,7 @@ export function renderFile(vm: FileVm, ctx: RenderContext): string {
 // ---------------------------------------------------------------------------
 
 function authorLink(author: string, runId: string | undefined): string {
-  return runId && /^member-\d+$/.test(author) ? link(memberHref(runId, author), author) : e(author);
+  return runId && /^(?:member-\d+|sauron)$/.test(author) ? link(memberHref(runId, author), author) : e(author);
 }
 
 function ideaRows(ideas: Idea[], ctx: RenderContext): string[][] {
@@ -859,6 +860,7 @@ export function renderFindings(vm: FindingsVm, ctx: RenderContext): string {
   const open = vm.open.length > 0 ? vm.open.join(",") : undefined;
   const body =
     `<p>view: ${vm.view} ${link(`${scopeBase(ctx.scope)}/findings${query({ view: other, open })}`, `[${other}]`)}</p>` +
+    (vm.watcherPost ? `<h2>${authorLink("sauron", vm.run)}: latest board post</h2>${pre(vm.watcherPost)}` : "") +
     findingsBody(vm, ctx);
   return page("findings", [{ text: "findings" }], body, ctx);
 }

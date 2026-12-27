@@ -135,6 +135,7 @@ function markStopped(run: HordeRun, members: MemberState[], all: boolean, label:
   for (const member of members) member.stoppedBy ??= label;
   const nobodyLeft = run.members.every((m) => m.stoppedBy !== undefined || run.settled?.has(m.name) === true);
   if (!all && !nobodyLeft) return;
+  if (label !== stopLabelFor("solved")) run.sauron?.stop();
   run.stopped = true;
   run.userStop = true;
   run.stopLabel = label;
@@ -210,8 +211,10 @@ export function setPaused(
   }
   const members = targetMembers(run, target, ctx);
   if (!members) return;
+  if (target.kind === "all" && run.sauron) run.sauron.paused = paused;
   let changed = 0;
-  for (const member of members) {
+  const targets = target.kind === "all" && run.sauron ? [...members, run.sauron.member] : members;
+  for (const member of targets) {
     const proc = liveProc(run, member.name);
     if (!proc || member.paused === paused) continue;
     proc.kill(paused ? "SIGSTOP" : "SIGCONT");
@@ -397,7 +400,8 @@ export async function requestCleanStop(
   const grace = options.graceMs ?? CLEAN_STOP_GRACE_MS;
   const all = target.kind === "all";
   const requested = members.map((m) => m.name);
-  writeStopSentinel(run, all, requested, label);
+  // A solved wind-down still has a final watcher pass before synthesis.
+  writeStopSentinel(run, all && !(run.sauron && label === "solved"), requested, label);
   await recordLifecycle(run, "stop-clean", { label, members: requested, all, graceMs: grace });
 
   markStopped(run, members, all, stopLabelFor(label));

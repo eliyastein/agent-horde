@@ -177,6 +177,7 @@ ruled out.
 | `plan <count> a; b; c` | the partition is fixed at launch, one layer per member |
 | `H/M <prompt>` | a swarm: H hordes of M members on disjoint workstreams, at most four hordes |
 | `--dashboard[=<port>]` | serve the read-only dashboard on localhost, port 7433 by default |
+| `--sauron` | pick a watcher model in Pi that automatically runs follow-up tasks |
 | `--until-stop` | keep the horde working after a validated answer, until you stop it |
 | `--budget=<usd>` | clean-stop the run when the members' combined spend nears the ceiling |
 | `--context-cap=<tokens>` | each member compacts its own context past that many tokens |
@@ -200,6 +201,25 @@ some members two. Members without a layer become verifiers. `plan` suits "analys
 split design work by output type, such as spec, prototype, and generator, rather than by theme.
 
 ### Open-ended runs and budgets
+
+**Watcher.** `/agent-horde --sauron 4 <prompt>` opens Pi's model picker with the previous
+project choice highlighted. Escape cancels launch. The four members retain their usual models.
+Each horde gets one extra watcher. Every 60 seconds it sends the task and new assistant text
+to the selected provider for tool-free inspection. It prioritizes refusals, then abandoned
+tasks and unexplored approaches. Failed inspections retry with backoff up to eight minutes.
+
+**Enabling `--sauron` authorizes automatic follow-up work.** The watcher starts one Pi
+child at a time with normal member tools and the shared ledger identity `sauron`. These
+tasks can change files and run commands. Use a trusted workspace and provider.
+The widget and dashboard show queued tasks and intervention counts. Inspections and work
+share the run deadline and Pi-reported budget. A model priced at zero adds tokens and
+no spend. Synthesis starts as soon as the final inspection and work finish. Remaining
+watcher work is capped at two minutes after inspection. Manual stops cancel it.
+
+Open the watcher link on the dashboard overview for the worker log and transcript.
+Findings shows the latest Sauron board post separately from filed findings. REPORT.md
+and SUMMARY.md include intervention results. Synthesis checks those results against
+the frozen ledgers; a worker summary alone does not count as reviewed evidence.
 
 A run normally winds down once a validated answer exists and every idea is closed. `--until-stop`
 keeps the whole horde working until you stop it: a validated answer is banked as the current one
