@@ -231,6 +231,8 @@ export function childEnv(extra: Record<string, string> = {}): NodeJS.ProcessEnv 
 }
 
 interface ExecPiOptions {
+  /** Written to the child's stdin, which pi reads as its prompt in print mode. */
+  input?: string | undefined;
   cwd: string;
   env: NodeJS.ProcessEnv;
   timeoutMs: number;
@@ -260,10 +262,13 @@ export function execPi(
     const proc = spawn(invocation.command, invocation.args, {
       cwd: options.cwd,
       shell: false,
-      stdio: ["ignore", "pipe", "pipe"],
+      stdio: ["pipe", "pipe", "pipe"],
       env: options.env,
     });
     trackChild(proc);
+    // A child that exits before reading its input breaks the pipe; its exit code reports why.
+    proc.stdin.on("error", () => {});
+    proc.stdin.end(options.input ?? "");
     proc.stdout.setEncoding("utf8");
     proc.stderr.setEncoding("utf8");
     proc.stdout.on("data", (data: string) => {
