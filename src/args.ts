@@ -4,7 +4,7 @@ export const MAX_MEMBERS = 12;
 export const MAX_HORDES = 4;
 
 export const USAGE = [
-  "usage: /agent-horde [--dashboard[=<port>]] [--no-verifier] [--until-stop] [--budget=<usd>]",
+  "usage: /agent-horde [--sauron] [--dashboard[=<port>]] [--no-verifier] [--until-stop] [--budget=<usd>]",
   "                   [--context-cap=<tokens>] <count> <prompt>",
   "                                          spawn <count> members with the same prompt;",
   "                                          <count> may be H/M: H hordes of M members, the",
@@ -34,6 +34,7 @@ export const USAGE = [
   "target is 'all' (default), 'member-N', 'N', 'hN' (one horde), 'hN:member-M', 'hN:M', or a",
   "comma/space separated list; a bare member names that member in every horde.",
   `count is a whole number from 1 to ${MAX_MEMBERS}, or H/M with H from 1 to ${MAX_HORDES}`,
+  "--sauron picks a watcher model that automatically runs follow-up tasks with member tools.",
   "--dashboard serves a read-only localhost dashboard (default port 7433, or",
   "PI_HORDE_DASHBOARD_PORT); --dashboard=<port> picks the port.",
   "--no-verifier skips the default verifier role that runs of 3 or more members assign",
@@ -79,6 +80,7 @@ type HordeArgs =
       kind: "continue";
       dashboard?: DashboardOption | undefined;
       noVerifier?: boolean | undefined;
+      sauron?: boolean | undefined;
       untilStop?: boolean | undefined;
       budget?: number | undefined;
       contextCap?: number | undefined;
@@ -92,6 +94,7 @@ type HordeArgs =
       prompt?: string | undefined;
       dashboard?: DashboardOption | undefined;
       noVerifier?: boolean | undefined;
+      sauron?: boolean | undefined;
       untilStop?: boolean | undefined;
       budget?: number | undefined;
       contextCap?: number | undefined;
@@ -107,6 +110,7 @@ type HordeArgs =
       dashboard?: DashboardOption | undefined;
       /** Present (true) only when `--no-verifier` was given. */
       noVerifier?: boolean | undefined;
+      sauron?: boolean | undefined;
       /** Present (true) only when `--until-stop` was given. */
       untilStop?: boolean | undefined;
       /** Dollar spend at which the run clean-stops itself; present only when `--budget` was given. */
@@ -245,6 +249,7 @@ interface LaunchFlags {
   rest: string;
   dashboard?: DashboardOption | undefined;
   noVerifier?: boolean | undefined;
+  sauron?: boolean | undefined;
   untilStop?: boolean | undefined;
   budget?: number | undefined;
   contextCap?: number | undefined;
@@ -316,6 +321,11 @@ function takeLaunchFlags(text: string): LaunchFlags {
       flags.rest = flags.rest.slice(noVerifier[0].length).trim();
       continue;
     }
+    if (/^--sauron(?=\s|$)/.test(flags.rest)) {
+      flags.sauron = true;
+      flags.rest = flags.rest.slice("--sauron".length).trim();
+      continue;
+    }
     const untilStop = UNTIL_STOP_FLAG.exec(flags.rest);
     if (untilStop) {
       flags.untilStop = true;
@@ -332,6 +342,7 @@ function mergeLaunchFlags(leading: LaunchFlags, trailing: LaunchFlags): LaunchFl
     rest: trailing.rest,
     dashboard: leading.dashboard ?? trailing.dashboard,
     noVerifier: leading.noVerifier === true || trailing.noVerifier === true ? true : undefined,
+    ...(leading.sauron || trailing.sauron ? { sauron: true } : {}),
     untilStop: leading.untilStop === true || trailing.untilStop === true ? true : undefined,
     budget: leading.budget ?? trailing.budget,
     contextCap: leading.contextCap ?? trailing.contextCap,
@@ -369,6 +380,7 @@ function runArgs(parsed: CountedRun, prompt: string, plan?: string[]): HordeRunA
   if (plan) args.plan = plan;
   if (flags.dashboard) args.dashboard = flags.dashboard;
   if (flags.noVerifier) args.noVerifier = true;
+  if (flags.sauron) args.sauron = true;
   if (flags.untilStop) args.untilStop = true;
   if (flags.budget !== undefined) args.budget = flags.budget;
   if (flags.contextCap !== undefined) args.contextCap = flags.contextCap;
@@ -411,6 +423,7 @@ function configArgs(flags: LaunchFlags): HordeArgs {
     ...(flags.rest === "" ? {} : { prompt: flags.rest }),
     ...(flags.dashboard ? { dashboard: flags.dashboard } : {}),
     ...(flags.noVerifier ? { noVerifier: true } : {}),
+    ...(flags.sauron ? { sauron: true } : {}),
     ...(flags.untilStop ? { untilStop: true } : {}),
     ...(flags.budget === undefined ? {} : { budget: flags.budget }),
     ...(flags.contextCap === undefined ? {} : { contextCap: flags.contextCap }),
@@ -423,7 +436,7 @@ export function parseHordeArgs(raw: string): HordeArgs {
   const trimmed = leading.rest;
   if (leading.config !== undefined) return configArgs(leading);
   const hasFlags =
-    leading.dashboard !== undefined || leading.noVerifier === true || leading.untilStop === true ||
+    leading.sauron || leading.dashboard !== undefined || leading.noVerifier === true || leading.untilStop === true ||
     leading.budget !== undefined || leading.contextCap !== undefined;
   if (trimmed === "") {
     return hasFlags ? { kind: "usage", error: "count is required" } : { kind: "usage" };
@@ -442,6 +455,7 @@ export function parseHordeArgs(raw: string): HordeArgs {
       kind: "continue",
       dashboard: leading.dashboard ?? trailing.dashboard,
       noVerifier: leading.noVerifier === true || trailing.noVerifier === true ? true : undefined,
+      ...(leading.sauron || trailing.sauron ? { sauron: true } : {}),
       untilStop: leading.untilStop === true || trailing.untilStop === true ? true : undefined,
       budget: leading.budget ?? trailing.budget,
       contextCap: leading.contextCap ?? trailing.contextCap,

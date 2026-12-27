@@ -14,6 +14,17 @@ Notable changes to agent-horde. The format follows Keep a Changelog; versions fo
   `--config` wins over the file. An unknown key, a model pi does not list, or `hordes` stops the
   launch before anything is spawned. TASK.md, REPORT.md and the `run-start` event list the
   per-member models.
+- `/agent-horde --sauron` adds a watcher to the run (#220). Pi's model picker opens before
+  launch and the chosen model plays the watcher, while the members keep the session's model. The
+  project's previous choice is highlighted, and Escape cancels the launch. Every 60 seconds the
+  watcher sends the task and the members' new assistant text to that model for a tool-free
+  inspection, which proposes follow-up tasks for refusals first, then abandoned tasks and missed
+  approaches. Each horde runs one watcher worker at a time with member tools under the ledger
+  identity `sauron`, so enabling the flag authorizes automatic follow-up work. Inspections and
+  workers count against the run's budget and deadline, a manual stop cancels them, and a final
+  pass before synthesis is capped at two minutes. The widget, dashboard, SUMMARY.md and REPORT.md
+  show the watcher's state, interventions and worker summaries, and `run-start` records its
+  model. The flag works with `--config` and `--continue`.
 
 ## [0.10.0] - 2026-12-26
 

@@ -99,7 +99,7 @@ export function lateBoardPosts(hordeDir: string, runId: string, findings: Findin
   if (!last) return [];
   return listBoard(hordeDir).filter(
     (entry) =>
-      entry.runId === runId && /^member-\d+$/.test(entry.author) && entry.time > last,
+      entry.runId === runId && /^(?:member-\d+|sauron)$/.test(entry.author) && entry.time > last,
   );
 }
 
@@ -107,7 +107,7 @@ export function lateBoardPosts(hordeDir: string, runId: string, findings: Findin
 export function lastBoardPostsByMember(hordeDir: string, runId: string): Map<string, string> {
   const out = new Map<string, string>();
   for (const entry of listBoard(hordeDir)) {
-    if (entry.runId === runId && /^member-\d+$/.test(entry.author)) out.set(entry.author, entry.text);
+    if (entry.runId === runId && /^(?:member-\d+|sauron)$/.test(entry.author)) out.set(entry.author, entry.text);
   }
   return out;
 }

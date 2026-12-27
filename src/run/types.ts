@@ -6,6 +6,7 @@ import type { SolvedSignal } from "../ledger/run-signals.js";
 import type { MemberReset, MemberRunInfo, MemberState } from "../member.js";
 
 export interface HordeRun extends MemberRunInfo {
+  sauron?: import("./sauron.js").Sauron;
   members: MemberState[];
   controller: AbortController;
   controllers: Map<string, AbortController>;

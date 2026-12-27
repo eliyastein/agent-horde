@@ -160,6 +160,7 @@ interface SpawnMemberInput {
   onExit?: () => void;
   /** Called once when the member produces its first token or assistant event. */
   onFirstOutput?: () => void;
+  onAssistant?: (text: string, refused: boolean) => void;
 }
 
 export const USAGE_KEYS = ["input", "output", "cacheRead", "cacheWrite", "cost"] as const;
@@ -749,7 +750,12 @@ export function spawnMember(input: SpawnMemberInput): Promise<void> {
 
     const handleLine = (line: string): void => {
       try {
-        applyEvent(member, JSON.parse(line) as Record<string, unknown>);
+        const event = JSON.parse(line) as Record<string, unknown>;
+        applyEvent(member, event);
+        if (input.onAssistant && event.type === "message_end") {
+          const message = event.message as Record<string, unknown> | undefined;
+          if (message?.role === "assistant") input.onAssistant(messageText(message), isRefusal(message));
+        }
         if (
           !firstOutputSeen &&
           !member.refused &&
@@ -778,6 +784,7 @@ export function spawnMember(input: SpawnMemberInput): Promise<void> {
       log.write(`[horde] spawn error: ${error.message}\n`);
     });
     proc.on("close", (code) => {
+      signal.removeEventListener("abort", kill);
       if (stdoutBuffer.trim()) handleLine(stdoutBuffer);
       finishMember(member, code, aborted, stderrText);
       log.write(

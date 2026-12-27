@@ -20,7 +20,7 @@ interface IdeasDoc {
   ideas: Map<number, { index: number; idea: Idea }>;
 }
 
-const IDEA_LINE = /^- \[([ ~x!])\] #(\d+) (.+?)(?:\s{2}@(member-\d+)(?:: (.*))?)?$/;
+const IDEA_LINE = /^- \[([ ~x!])\] #(\d+) (.+?)(?:\s{2}@(member-\d+|sauron)(?:: (.*))?)?$/;
 
 export function parseIdeaLine(line: string): Idea | undefined {
   const match = IDEA_LINE.exec(line);

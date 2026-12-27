@@ -202,7 +202,7 @@ export function reportConsistencyWarnings(
     );
   }
   for (const post of listBoard(run.hordeDir)) {
-    if (post.runId !== run.id || !/^member-\d+$/.test(post.author)) continue;
+    if (post.runId !== run.id || !/^(?:member-\d+|sauron)$/.test(post.author)) continue;
     if (CODE_COVERAGE_CLAIM.test(post.text)) {
       warnings.add(
         `board post by ${post.author} claims complete coverage; coverage is derived at finalize, so treat the claim as unverified prose, not a settled count`,

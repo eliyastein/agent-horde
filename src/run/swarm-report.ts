@@ -44,7 +44,7 @@ function findingCount(run: HordeRun): number {
 
 function hordeRow(run: HordeRun, now: number): SwarmHordeRow {
   const counts = statusCounts(run.members);
-  const usage = totalUsage(run.members);
+  const usage = totalUsage(run.members, run.sauron?.member);
   const ended = Math.max(...run.members.map((member) => member.endedAt ?? now), run.startedAt);
   return {
     label: hordeLabel(run.horde),

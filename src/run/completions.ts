@@ -53,6 +53,7 @@ const CONFIG_COMPLETION = {
 };
 
 const LAUNCH_FLAG_COMPLETIONS = [
+  { value: "--sauron ", description: "pick a watcher model that runs follow-up tasks automatically" },
   CONFIG_COMPLETION, CONTINUE_COMPLETION, DASHBOARD_COMPLETION, NO_VERIFIER_COMPLETION, UNTIL_STOP_COMPLETION, BUDGET_COMPLETION,
   CONTEXT_CAP_COMPLETION,
 ];

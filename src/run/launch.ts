@@ -15,6 +15,7 @@ import { createRun, seedRun } from "./setup.js";
 import type { RunSpec } from "./setup.js";
 import { drainRepairs } from "./repair.js";
 import { startCollaborationScheduler } from "./schedule.js";
+import { pickSauron, Sauron } from "./sauron.js";
 import { startSolvedWatch } from "./solved.js";
 import { spawnOne, startStallWatch, superviseMember } from "./supervise.js";
 import type { RunLaunch } from "./supervise.js";
@@ -92,6 +93,7 @@ function startDeadline(run: HordeRun, ctx: ExtensionCommandContext): void {
   if (deadlineMinutes <= 0) return;
   run.deadlineTimer = setTimeout(() => {
     run.deadlineTimer = undefined;
+    run.sauron?.stop();
     if (run.stopped) return;
     void requestCleanStop(run, { kind: "all" }, ctx, { postmortem: false, label: "deadline" });
   }, deadlineMinutes * 60_000);
@@ -176,10 +178,12 @@ async function preflightAndFanOut(launch: RunLaunch): Promise<void> {
     return;
   }
   const spawns: Promise<void>[] = [];
+  run.sauron?.start();
   const outcome = await runCanary(launch, spawns);
   if (run.stopped) {
     // A stop arrived during preflight: do not fan out, finalize now.
     await Promise.all(spawns);
+    await run.sauron?.finish();
     await finalizeRun(state, swarm, run);
     return;
   }
@@ -197,6 +201,7 @@ async function preflightAndFanOut(launch: RunLaunch): Promise<void> {
       "info",
     );
   } else {
+    if (run.members[0]?.endCause !== "refused") run.sauron?.stop();
     run.stopped = true;
     ctx.ui.notify(`horde ${run.id}: canary failed (${run.canaryError}); not fanning out`, "error");
   }
@@ -205,6 +210,8 @@ async function preflightAndFanOut(launch: RunLaunch): Promise<void> {
   // The drain schedules with every member eligible; the discovery pass would only see live ones.
   if (run.scheduleTimer) clearInterval(run.scheduleTimer);
   run.scheduleTimer = undefined;
+  // Make final watcher findings visible to the normal review scheduler.
+  await run.sauron?.finish();
   await drainRepairs(launch);
   await finalizeRun(state, swarm, run);
 }
@@ -303,7 +310,7 @@ async function seedHorde(swarm: Swarm, run: HordeRun, roles: string[]): Promise<
     count: run.count, model: run.model, memberModels: memberModelsRecord(run), verifier: run.verifier, plan: run.plan, untilStop: run.untilStop,
     budget: run.budget, budgetReserve: run.budget === undefined ? undefined : budgetReserve(run.budget),
     budgetRepairHold: run.budget === undefined ? undefined : budgetRepairHold(run.budget),
-    contextCap: run.contextCap,
+    contextCap: run.contextCap, sauron: run.sauron?.member.model,
     roles: roles.map((role) => oneLine(role, 120)), dashboardUrl: run.dashboardUrl,
     ...(swarm.hordes > 1 ? { swarm: swarm.id, horde: run.horde, hordes: swarm.hordes, slice: run.slice } : {}),
   });
@@ -335,6 +342,7 @@ async function staggerLaunches(state: HordeState, launches: RunLaunch[]): Promis
     if (index > 0 && !state.disposed) await sleep(SWARM_STAGGER_MS);
     if (state.disposed) return;
     void preflightAndFanOut(launch).catch((error) => {
+      launch.run.sauron?.stop();
       safeNotify(launch.run, `horde ${launch.run.id} failed: ${errorMessage(error)}`, "error");
       // The horde is down for good; let the swarm account for it so the slot and widget free.
       noteRunReported(state, launch.swarm, launch.run);
@@ -348,6 +356,7 @@ async function launchSwarm(
   ctx: ExtensionCommandContext,
   parsed: HordeRunArgs,
   hordeDir: string,
+  watcher: Awaited<ReturnType<typeof pickSauron>>,
 ): Promise<void> {
   const layout = allocateSwarm(hordeDir, parsed.hordes, Date.now());
   const partition = await partitionTask(state, ctx, parsed, layout);
@@ -355,6 +364,8 @@ async function launchSwarm(
   const { swarm, launches } = buildSwarm(ctx, parsed, layout, partition, state.dashboard?.url);
   // Claim the slot synchronously, before the first await, so a second
   // /agent-horde invocation in the same tick sees `active` and is refused.
+  const jobs = launches.map(({ run, roles }) => ({ state, swarm, run, ctx, roles }));
+  if (watcher) for (const job of jobs) job.run.sauron = new Sauron(job, watcher);
   state.active = swarm;
   if (ctx.hasUI) mountWidget(swarm, ctx.ui);
   for (const run of swarm.runs) {
@@ -374,7 +385,7 @@ async function launchSwarm(
     ctx.ui.notify(`horde ${swarm.id} failed to start: ${errorMessage(error)}`, "error");
     return;
   }
-  void staggerLaunches(state, launches.map(({ run, roles }) => ({ state, swarm, run, ctx, roles })));
+  void staggerLaunches(state, jobs);
   announceStart(ctx, swarm);
 }
 
@@ -386,8 +397,10 @@ export async function startSwarm(
   state.starting = true;
   try {
     const hordeDir = initHordeDir(ctx.cwd);
+    const watcher = parsed.sauron ? await pickSauron(ctx, hordeDir) : undefined;
+    if (state.disposed || (parsed.sauron && !watcher)) return;
     if (!(await ensureDashboard(state, ctx, hordeDir, parsed.dashboard))) return;
-    await launchSwarm(state, ctx, parsed, hordeDir);
+    await launchSwarm(state, ctx, parsed, hordeDir, watcher);
   } finally {
     state.starting = false;
   }
