@@ -163,9 +163,12 @@ Collaboration loop:
 - Review with target=F#/A#, revision=current-hash, checked=assertions-and-method, unchecked=in-criteria-gaps,
   limits=out-of-criteria-disclosures, verdict=supports|partially-supports|refutes|inconclusive,
   support=tested|reproduced|derived|sourced, refs=[E#], text=observations. Judge unchecked against the
-  target's stated claim or criteria: a gap inside them keeps acceptance open until a full review covers it;
-  a limit outside them (one engine, no hardened deployment) goes in limits and is recorded on the
-  acceptance, never as a blocker. Empty unchecked, or "none", means you checked the whole stated scope. A partial
+  target's stated claim or criteria, one caveat at a time: each unchecked entry quotes or names the
+  sentence of the claim or criterion it leaves unverified, and that gap keeps acceptance open until a
+  full review covers it. A caveat that cannot point to such a sentence (one engine, no hardened
+  deployment, when the claim says nothing about them) goes in limits and is recorded on the acceptance,
+  never as a blocker. State each caveat once, in one of the two fields. Empty unchecked, or "none",
+  means you checked the whole stated scope. A partial
   verdict refutes nothing and opens no challenge: the acceptance names what it left unchecked. Only
   refutes opens a challenge to the owner; send a challenge yourself when a partial check found a defect.
   When the claim holds but the target states a fact wrongly (a line number, a citation, a figure), add
