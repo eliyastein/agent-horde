@@ -38,6 +38,15 @@ Notable changes to agent-horde. The format follows Keep a Changelog; versions fo
   earlier session received (#232). The resumed session's history still holds those insertions,
   and each one was recorded again under the new attempt in one burst. One member logged 293
   delivery receipts for 37 messages, part of them from this.
+- The `--sauron` watcher sees what the run has recorded (#244). Each inspection now includes the
+  run's findings with their review state and its ideas, so a member saying it did not verify a
+  finding is no longer read as a gap when another member has reviewed it in full.
+- The `--sauron` worker is asked to record its work 60 seconds before its final window closes
+  (#244): it gets the wrap-up message, tools other than `horde` are refused, and queued tasks are
+  cancelled. Before, it was killed at the end of the window with nothing filed.
+- A clean stop requested after every member has exited ends at once (#244). When an answer was
+  validated just after the last exit, the stop kept its 90 second deadline, then recorded a
+  `stop-hard` and told the user it was terminating members that were already down.
 
 ## [0.10.0] - 2026-12-26
 

@@ -206,7 +206,8 @@ split design work by output type, such as spec, prototype, and generator, rather
 project choice highlighted. Escape cancels launch. The four members retain their usual models.
 Each horde gets one extra watcher. Every 60 seconds it sends the task and new assistant text
 to the selected provider for tool-free inspection. It prioritizes refusals, then abandoned
-tasks and unexplored approaches. Failed inspections retry with backoff up to eight minutes.
+tasks and unexplored approaches. The inspection includes the run's findings with their review
+state and its ideas, so work another member has settled is not proposed again. Failed inspections retry with backoff up to eight minutes.
 
 **Enabling `--sauron` authorizes automatic follow-up work.** The watcher starts one Pi
 child at a time with normal member tools and the shared ledger identity `sauron`. These
@@ -214,7 +215,8 @@ tasks can change files and run commands. Use a trusted workspace and provider.
 The widget and dashboard show queued tasks and intervention counts. Inspections and work
 share the run deadline and Pi-reported budget. A model priced at zero adds tokens and
 no spend. Synthesis starts as soon as the final inspection and work finish. Remaining
-watcher work is capped at two minutes after inspection. Manual stops cancel it.
+watcher work is capped at two minutes after inspection; after the first minute the worker is
+asked to record what it has and queued tasks are cancelled. Manual stops cancel it.
 
 Open the watcher link on the dashboard overview for the worker log and transcript.
 Findings shows the latest Sauron board post separately from filed findings. REPORT.md

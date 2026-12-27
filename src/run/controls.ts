@@ -420,6 +420,14 @@ export async function requestCleanStop(
   run.cleanStopTimer = setTimeout(() => finishCleanStop(run, members, label), grace);
   run.cleanStopTimer.unref?.();
 
+  // The answer can be validated just after the last member exits. No exit is left to settle the
+  // stop then, and its deadline would hard-stop members that are already down (#244).
+  settleCleanStop(run);
+  if (!run.cleanStopTimer) {
+    ctx.ui.notify(`${prefix(run)}${label}: every member has already exited`, "info");
+    return;
+  }
+
   wakePaused(run, members);
   refreshRun(run);
   const graceSeconds = Math.round(grace / 1000);
