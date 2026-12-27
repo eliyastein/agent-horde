@@ -16,6 +16,12 @@ if (process.argv.includes("--tools")) {
     process.stderr.write("Connection error.: connect ECONNREFUSED 127.0.0.1:1\n");
     process.exit(1);
   }
+  const task = fs.readFileSync(0, "utf8");
+  const inArgs = process.argv.some((arg) => arg.includes("included verbatim"));
+  if (inArgs || !task.includes("included verbatim")) {
+    process.stderr.write(`the task was not on stdin alone (in args: ${inArgs}, stdin: ${task.length})\n`);
+    process.exit(1);
+  }
   process.stdout.write("## Verdict\n\nfine\n\n## What worked\n\nnothing to report\n");
   process.exit(0);
 } else if (process.argv.includes("--mode")) {
@@ -46,6 +52,17 @@ if (process.argv.includes("--tools")) {
   process.env.PI_HORDE_POSTMORTEM_MS = "120000";
   assert.equal(helperTimeoutMs(250_000), 300_000, "a value named in the environment is flat (the base was read at load)");
   delete process.env.PI_HORDE_POSTMORTEM_MS;
+
+  // ---- a large task reaches the child on stdin, and an early exit is not a crash ------------
+  const { execPi } = await jiti.import("../src/member.ts");
+  const input = "é".repeat(2_000_000);
+  const run = (script, extra) => execPi({ command: process.execPath, args: ["-e", script] }, { cwd: os.tmpdir(), env: process.env, timeoutMs: 20_000, signal: new AbortController().signal, ...extra });
+  const count = 'let n = 0; process.stdin.setEncoding("utf8").on("data", (d) => { n += d.length; }).on("end", () => console.log(n));';
+  assert.equal((await run(count, { input })).stdout.trim(), String(input.length));
+  assert.equal((await run(count, {})).stdout.trim(), "0", "without input the child sees an empty stdin");
+  const early = await run('console.error("no model"); process.exit(3)', { input });
+  assert.equal(early.code, 3);
+  assert.match(early.stderr, /no model/);
 
   const mod = await jiti.import("../src/index.ts");
   const launch = async (name) => {

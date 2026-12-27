@@ -32,7 +32,7 @@ if (process.argv.includes("--mode")) {
     process.stdout.write("unexpected helper\n");
     process.exit(1);
   }
-  const task = process.argv[process.argv.length - 1];
+  const task = fs.readFileSync(0, "utf8");
   const mode = process.env.PLANNER_MODE ?? "good";
   if (mode === "good") {
     assert.match(task, /exactly 2 disjoint workstreams/);
