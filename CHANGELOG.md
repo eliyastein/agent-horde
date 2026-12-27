@@ -41,6 +41,9 @@ Notable changes to agent-horde. The format follows Keep a Changelog; versions fo
 - A clean stop requested after every member has exited ends at once (#244). When an answer was
   validated just after the last exit, the stop kept its 90 second deadline, then recorded a
   `stop-hard` and told the user it was terminating members that were already down.
+- The deliverable, post-mortem and planner helpers read their task on stdin (#232). The task holds
+  the inlined ledgers, about 260 KB on a large run, and was passed on the command line, where it
+  made process listings very large and exceeded the 128 KB Linux allows one argument.
 
 ## [0.10.0] - 2026-12-26
 

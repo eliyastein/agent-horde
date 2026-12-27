@@ -46,16 +46,24 @@ const PLANNER_SYSTEM_PROMPT =
   "into disjoint workstreams that independent teams can work in parallel without overlapping. You " +
   "output only the JSON you are asked for.";
 
+/** A helper's command line, and the task it reads on stdin. */
+interface HelperInvocation {
+  command: string;
+  args: string[];
+  input: string;
+}
+
 type HelperLabel = "post-mortem" | "deliverable" | "deliverable correction" | "swarm deliverable" | "planner";
 
 /** Run a one-shot pi helper and return its output, or a one-line failure text. */
 async function runHelper(
   label: HelperLabel,
-  invocation: { command: string; args: string[] },
+  invocation: HelperInvocation,
   options: { cwd: string; signal: AbortSignal; timeoutMs?: number | undefined },
 ): Promise<{ text: string; failed: boolean }> {
   const timeoutMs = options.timeoutMs ?? POSTMORTEM_TIMEOUT_MS;
   const result = await execPi(invocation, {
+    input: invocation.input,
     cwd: options.cwd,
     env: childEnv(),
     timeoutMs,
@@ -72,18 +80,22 @@ async function runHelper(
   return { text, failed: false };
 }
 
-/** Read-only pi invocation with its own session directory. */
+/**
+ * Read-only pi invocation with its own session directory. The task goes on stdin: it carries the
+ * inlined ledgers, and on the command line 260 KB of them made every process listing on the machine
+ * huge (#232) and would pass the 128 KB Linux allows one argument.
+ */
 function readOnlyInvocation(
   sessions: string,
   model: string | undefined,
   systemPrompt: string,
   task: string,
-): { command: string; args: string[] } {
+): HelperInvocation {
   fs.mkdirSync(sessions, { recursive: true });
   const args = ["-p", "--tools", "read,grep,find,ls", "--session-dir", sessions];
   if (model) args.push("--model", model);
-  args.push("--approve", "--append-system-prompt", systemPrompt, "--", task);
-  return getPiInvocation(args);
+  args.push("--approve", "--append-system-prompt", systemPrompt);
+  return { ...getPiInvocation(args), input: task };
 }
 
 /** Per-file and total byte caps for inlined helper content; a larger file stays on the read tool. */
@@ -132,7 +144,7 @@ function helperInvocation(
   sessionDir: string,
   systemPrompt: string,
   task: string,
-): { command: string; args: string[]; timeoutMs: number } {
+): HelperInvocation & { timeoutMs: number } {
   const ledgerFiles = LEDGER_NAMES.map((name) => frozenLedger(run, name));
   // Point any surviving read-tool reference at the frozen copy, for a ledger too large to inline.
   LEDGER_NAMES.forEach((name, index) => {
