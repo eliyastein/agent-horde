@@ -283,17 +283,24 @@ function supersededArtifact(c: CollaborationCommand, existing: ArtifactRecord | 
   return target;
 }
 
+const CITED_FINDINGS_NAMED = 8;
+
 /**
  * A correction on an artifact opens a request on that artifact only. The findings it depends on
  * often state the same detail, and one kept a wrong step number after the document that quoted it
  * was corrected (#162). The tool cannot tell which finding carries the error, so the reviewer,
- * who can, is told which findings to check.
+ * who can, is told which findings to check. A roster that depended on 23 findings named all 23
+ * (#232), so a long list is cut to its first few ids and a count.
  */
 function citedFindingsNote(c: CollaborationCommand, target: string, owner: string): string | undefined {
   const artifact = c.state.artifacts.find((a) => a.id === target);
   const findings = [...new Set((artifact?.dependencies ?? []).map((d) => d.target).filter((id) => /^F\d+$/.test(id)))];
   if (!findings.length) return undefined;
-  return `V${c.seq}: your correction opens a request to ${owner} on ${target} only. ${target} depends on ${findings.join(", ")}: ` +
+  const hidden = findings.length - CITED_FINDINGS_NAMED;
+  const named = hidden > 0
+    ? `${findings.length} findings (${findings.slice(0, CITED_FINDINGS_NAMED).join(", ")} and ${hidden} more)`
+    : findings.join(", ");
+  return `V${c.seq}: your correction opens a request to ${owner} on ${target} only. ${target} depends on ${named}: ` +
     `if ${findings.length === 1 ? "it states" : "one of them states"} the detail you corrected, review that finding with the same correction so its owner amends it too.`;
 }
 

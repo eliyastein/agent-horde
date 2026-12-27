@@ -31,6 +31,9 @@ Notable changes to agent-horde. The format follows Keep a Changelog; versions fo
 - REPORT.md's per-member line counts every session of a member (#232). It showed the turns and
   tokens of the member's last session only, so a member that was reset or resumed had one total
   in REPORT.md and a larger one in SUMMARY.md (277 against 415 turns in one run).
+- The note a reviewer gets after correcting an artifact names at most eight of the findings the
+  artifact depends on, then gives a count of the rest (#232). A correction on a roster that
+  depended on 23 findings named all 23.
 
 ## [0.10.0] - 2026-12-26
 
