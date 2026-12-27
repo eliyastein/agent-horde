@@ -51,6 +51,18 @@ const total = prompt.totalUsage([m]);
 assert.equal(total.turns, 5, "totalUsage sums lifetime turns across sessions");
 assert.ok(Math.abs(total.cost - 0.005) < 1e-9, "totalUsage sums cost across sessions");
 
+// #232 item 9: REPORT.md's per-member line and SUMMARY.md's member section both count every
+// session, so a member that was reset and resumed shows the same turns in both files.
+Object.assign(m, { status: "done", endCause: "completed" });
+const runInput = {
+  id: "R1", prompt: "lifetime probe", count: 1, members: [m], startedAt: 0, stopped: false,
+  outcome: "completed", findings: [], clusters: [], claims: [], facts: [],
+};
+const report = prompt.runReportMarkdown(runInput);
+assert.match(report, /^- member-1: done \(completed\) 5 turns, 75 tok$/m, report);
+const summary = prompt.summaryMarkdown(runInput);
+assert.match(summary, /^5 turns, 3 tool calls, 50 in \/ 25 out, /m, summary);
+
 // Fallback: a member literal built without the lifetime counters (as the .mjs fixtures do) still
 // totals via its current-session turns rather than yielding NaN.
 const legacy = { turns: 7, lifetime: { input: 1, output: 2, cacheRead: 0, cacheWrite: 0, cost: 0.01 } };

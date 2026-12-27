@@ -1189,10 +1189,11 @@ function resetsSection(input: RunReportInput): string[] {
 function membersSection(input: RunReportInput): string[] {
   const lines = ["", "## Per-member (details in SUMMARY.md)", ""];
   for (const member of input.members) {
-    const tokens = formatTokens(member.usage.input + member.usage.output);
+    const tokens = formatTokens(member.lifetime.input + member.lifetime.output);
     const resets = resetsOf(member.name, input.resets).length;
     lines.push(
-      `- ${member.name}: ${member.status} (${member.endCause ?? "unknown"}) ${member.turns} turns, ` +
+      `- ${member.name}: ${member.status} (${member.endCause ?? "unknown"}) ` +
+        `${member.lifetimeTurns ?? member.turns} turns, ` +
         `${tokens} tok${member.summaryIncomplete ? ", summary incomplete" : ""}` +
         `${resets > 0 ? `, ${resets} reset(s)` : ""}` +
         `${member.repairStopReason ? `, repair stop: ${member.repairStopReason}` : ""}`,

@@ -26,6 +26,12 @@ Notable changes to agent-horde. The format follows Keep a Changelog; versions fo
   show the watcher's state, interventions and worker summaries, and `run-start` records its
   model. The flag works with `--config` and `--continue`.
 
+### Fixed
+
+- REPORT.md's per-member line counts every session of a member (#232). It showed the turns and
+  tokens of the member's last session only, so a member that was reset or resumed had one total
+  in REPORT.md and a larger one in SUMMARY.md (277 against 415 turns in one run).
+
 ## [0.10.0] - 2026-12-26
 
 Thanks to @Rishabh4453 for contributing the three review-state fixes from the #207
