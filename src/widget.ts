@@ -5,6 +5,7 @@ import type { MemberState } from "./member.js";
 import { memberActivity, statusCounts, totalUsage } from "./prompt.js";
 
 interface WidgetRun {
+  sauron?: { member: MemberState; line: string };
   id: string;
   horde: number;
   members: MemberState[];
@@ -59,7 +60,7 @@ export function headerLine(run: WidgetRun, now: number, theme: Theme): string {
   if (c.failed) parts.push(theme.fg("error", `${c.failed} failed`));
   if (c.stopped) parts.push(theme.fg("warning", `${c.stopped} stopped`));
   parts.push(formatElapsed(now - run.startedAt));
-  if (run.budget !== undefined) parts.push(budgetPart(run.members, run.budget, theme));
+  if (run.budget !== undefined) parts.push(budgetPart(run.sauron ? [...run.members, run.sauron.member] : run.members, run.budget, theme));
   if (run.cleanStopUntil !== undefined) {
     const left = Math.max(0, Math.ceil((run.cleanStopUntil - now) / 1000));
     parts.push(theme.fg("warning", `clean stop in ${left}s`));
@@ -114,7 +115,7 @@ function hordeActivity(run: WidgetRun, c: ReturnType<typeof statusCounts>): stri
 /** One line per horde: `h2  11/12 running  1 done  t120  45.2k tok  $1.20  running`. */
 export function hordeLine(run: WidgetRun, now: number, frame: number, theme: Theme): string {
   const c = statusCounts(run.members);
-  const usage = totalUsage(run.members);
+  const usage = totalUsage(run.members, run.sauron?.member);
   const live = run.members.find((m) => m.status === "running");
   const glyph = run.finalized
     ? theme.fg("success", "✓")
@@ -144,7 +145,7 @@ function swarmHeader(swarm: WidgetSwarm, now: number, theme: Theme): string {
   if (c.failed) parts.push(theme.fg("error", `${c.failed} failed`));
   if (c.stopped) parts.push(theme.fg("warning", `${c.stopped} stopped`));
   parts.push(formatElapsed(now - swarm.startedAt));
-  if (swarm.budget !== undefined) parts.push(budgetPart(members, swarm.budget, theme));
+  if (swarm.budget !== undefined) parts.push(budgetPart([...members, ...swarm.runs.flatMap((r) => r.sauron ? [r.sauron.member] : [])], swarm.budget, theme));
   if (swarm.finalizing && swarm.finalizing.length > 0) {
     parts.push(theme.fg("warning", `synthesizing ${swarm.finalizing.join(", ")}`));
   }
@@ -159,6 +160,9 @@ export function widgetLines(swarm: WidgetSwarm, now: number, width: number, them
   const lines = single
     ? runLines(single, now, frame, theme)
     : [swarmHeader(swarm, now, theme), ...swarm.runs.map((run) => hordeLine(run, now, frame, theme))];
+  for (const run of swarm.runs) {
+    if (run.sauron) lines.push(theme.fg("accent", ` ${single ? "" : `h${run.horde} `}${run.sauron.line}`));
+  }
   return lines.map((line) => truncateToWidth(line, width));
 }
 

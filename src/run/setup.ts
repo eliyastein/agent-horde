@@ -228,6 +228,7 @@ export async function seedRun(run: HordeRun): Promise<void> {
 interface ResumeOverrides {
   dashboard?: DashboardOption | undefined;
   noVerifier?: boolean | undefined;
+  sauron?: boolean | undefined;
   untilStop?: boolean | undefined;
   budget?: number | undefined;
   contextCap?: number | undefined;
@@ -281,6 +282,7 @@ export function resumeRunArgs(
     prompt,
     ...((count >= 3 && !verifierPresent) || overrides.noVerifier ? { noVerifier: true } : {}),
     ...(dashboard !== undefined ? { dashboard } : {}),
+    ...(overrides.sauron ? { sauron: true } : {}),
     ...(untilStop ? { untilStop: true } : {}),
     ...(budget !== undefined ? { budget } : {}),
     ...(contextCap !== undefined ? { contextCap } : {}),

@@ -1,0 +1,174 @@
+import assert from "node:assert/strict";
+import * as fs from "node:fs";
+import * as path from "node:path";
+import { setTimeout as delay } from "node:timers/promises";
+import { createJiti } from "./harness.mjs";
+
+// Fake pi child, including one ordinary member and one automatic follow-up task.
+if (process.argv.includes("--mode")) {
+  const watcher = process.env.PI_HORDE_NAME === "sauron";
+  if (watcher) {
+    const { postBoard } = await createJiti(import.meta.url).import("../src/ledger/board.ts");
+    await postBoard(process.env.PI_HORDE_DIR, process.env.PI_HORDE_NAME, "Comparison complete");
+  }
+  const text = watcher ? "Recorded results" : "I cannot complete the comparison.";
+  const usage = { input: 10, output: 5, cost: { total: watcher ? 0 : 0.25 } };
+  console.log(JSON.stringify({ type: "message_end", message: {
+    role: "assistant", content: [{ type: "text", text }], stopReason: "stop", usage,
+  } }));
+  await delay(100);
+} else {
+  process.env.PI_HORDE_DELIVERABLE = "off";
+  process.env.PI_HORDE_POSTMORTEM = "off";
+  process.env.PI_HORDE_REPAIR_ROUNDS = "0";
+  const jiti = createJiti(import.meta.url);
+  const { parseHordeArgs } = await jiti.import("../src/args.ts");
+  const { handleHordeCommand } = await jiti.import("../src/run/command.ts");
+  const { Sauron } = await jiti.import("../src/run/sauron.ts");
+  const { swarmSpend } = await jiti.import("../src/run/budget.ts");
+  assert.equal(parseHordeArgs("plan 2 --sauron a; b").sauron, true);
+  assert.equal(parseHordeArgs("--continue --sauron").sauron, true);
+  assert.equal(parseHordeArgs("--sauron status").kind, "usage");
+  assert.equal(parseHordeArgs("1 test --sauron").sauron, undefined);
+  fs.mkdirSync(".tmp", { recursive: true });
+  const cwd = fs.mkdtempSync(path.resolve(".tmp/sauron-"));
+  const state = { pi: { sendMessage() {} } };
+  const primary = { provider: "main", id: "original", name: "Original" };
+  const backup = { provider: "test", id: "watcher", name: "Watcher" };
+  const notes = [];
+  const proposal = { source: "member-1", reason: "refusal", task: "Compare the two files" };
+  let scans = 0;
+  const ctx = {
+    cwd, hasUI: true, model: primary, isProjectTrusted: () => true,
+    ui: {
+      notify: (s) => notes.push(s), setWidget() {}, setStatus() {},
+      custom: async () => backup, select: () => assert.fail("unexpected approval prompt"),
+    },
+    modelRegistry: {
+      getAvailable: () => [primary, backup],
+      complete: async (model, input) => {
+        assert.equal(model, backup);
+        assert.equal(input.tools, undefined);
+        scans++;
+        return { role: "assistant", stopReason: "stop", usage: { input: 20, cost: { total: 0.1 } },
+          content: [{ type: "text", text: JSON.stringify([proposal, proposal]) }] };
+      },
+    },
+  };
+  const invoke = (args) => handleHordeCommand(state, args, ctx);
+  const until = async (ready) => {
+    for (let i = 0; i < 200 && !ready(); i++) await delay(25);
+    assert.ok(ready(), notes.join("\n"));
+  };
+  await invoke("--sauron 1 compare files");
+  const swarm = state.active;
+  const run = swarm.runs[0];
+  const watcher = run.sauron;
+  assert.equal(run.model, "main/original");
+  assert.equal(run.members.length, 1);
+  await until(() => run.finalized);
+  const log = path.join(run.runDir, "sauron.log");
+  assert.equal(scans, 1);
+  assert.equal(watcher.pending.length, 0);
+  assert.doesNotMatch(notes.join("\n"), /approval|agent-horde review/i);
+  assert.equal(watcher.member.lifetime.input, 30);
+  assert.equal(swarmSpend(swarm), 0.35);
+  const output = fs.readFileSync(log, "utf8");
+  assert.match(output, /test\/watcher/);
+  assert.match(output, /Compare the two files/);
+  assert.equal(output.match(/\[horde\] spawn:/g).length, 1);
+  assert.match(watcher.line, /1 intervention/);
+  const { lastBoardPostsByMember } = await jiti.import("../src/ledger/board.ts");
+  assert.equal(lastBoardPostsByMember(run.hordeDir, run.id).get("sauron"), "Comparison complete");
+  const { loadRunOverview } = await jiti.import("../src/dashboard-data.ts");
+  const overview = loadRunOverview({ hordeDir: run.hordeDir, getActive: () => [] }, run.id);
+  assert.match(overview.watcher, /1 intervention/);
+  for (const file of ["SUMMARY.md", "REPORT.md"]) {
+    const report = fs.readFileSync(path.join(run.runDir, file), "utf8");
+    assert.match(report, /## Sauron/);
+    assert.match(report, /From member-1.*Compare the two files/);
+    assert.match(report, /Result: Recorded results/);
+  }
+  const { routeRequest } = await jiti.import("../src/dashboard.ts");
+  const page = (suffix) => routeRequest({ hordeDir: run.hordeDir, getActive: () => [] }, "GET",
+    new URL(`http://127.0.0.1/runs/${run.id}${suffix}`), "127.0.0.1");
+  assert.match(page("").body, /members\/sauron/);
+  assert.equal(page("/members/sauron").status, 200);
+  assert.equal(page("/members/sauron/log").status, 200);
+  assert.equal(page("/members/sauron-2").status, 400);
+  const findings = page("/findings").body;
+  assert.match(findings, /latest board post/);
+  assert.match(findings, /Comparison complete/);
+  assert.match(findings, /no findings/); // A post alone never creates evidence.
+  const { deliverableTask } = await jiti.import("../src/run/synthesis.ts");
+  assert.match(deliverableTask(run), /Sauron section of REPORT.md/);
+  assert.equal(overview.totals.cost, 0.1); // The fake ordinary member writes no session file.
+  assert.equal(ctx.model, primary);
+
+  const retry = new Sauron({ run, swarm, ctx, state }, backup);
+  const complete = ctx.modelRegistry.complete;
+  ctx.modelRegistry.complete = async () => { throw new Error("offline"); };
+  retry.observe("member-1", "", true);
+  await retry.inspect();
+  assert.match(retry.line, /retrying/);
+  ctx.modelRegistry.complete = complete;
+  await retry.inspect();
+  assert.equal(retry.pending.length, 1);
+  retry.stop();
+  await retry.finish();
+  assert.equal(retry.member.lifetime.input, 20);
+  assert.equal(retry.pending.length, 0);
+  assert.match(retry.line, /0 interventions/);
+
+  // A periodic inspection starts work before finalization. Pause holds subsequent tasks.
+  const periodic = new Sauron({ run, swarm, ctx, state }, backup);
+  const originalInterval = globalThis.setInterval;
+  let tick;
+  try {
+    globalThis.setInterval = (fn, ms) => {
+      assert.equal(ms, 60_000);
+      tick = fn;
+      return { unref() {} };
+    };
+    periodic.start();
+  } finally { globalThis.setInterval = originalInterval; }
+  ctx.modelRegistry.complete = async (...args) => {
+    const message = await complete(...args);
+    message.content[0].text = JSON.stringify([
+      proposal, { ...proposal, task: "Post comparison" }, { ...proposal, source: "member-2", task: "Verify delta" },
+    ]);
+    return message;
+  };
+  periodic.observe("member-1", "skipped", false);
+  periodic.observe("member-2", "skipped verification", false);
+  tick();
+  await until(() => periodic.line.includes("1 intervention"));
+  periodic.paused = true;
+  await until(() => periodic.member.status === "done");
+  assert.equal(periodic.pending.length, 1);
+  periodic.paused = false;
+  await periodic.finish();
+  assert.match(periodic.line, /2 interventions/);
+  assert.equal(periodic.member.lifetime.input, 40);
+  assert.equal(periodic.pending.length, 0);
+  const spawns = fs.readFileSync(log, "utf8").split("[horde] spawn:");
+  assert.equal(spawns.length, 4);
+  assert.match(spawns[2], /Compare the two files.*Post comparison/);
+  assert.match(spawns[3], /Verify delta/);
+  assert.match(spawns[3], /--approve/);
+  ctx.modelRegistry.complete = complete;
+  // Exercise Pi's real selector: the remembered choice precedes the session model.
+  const { initTheme } = await jiti.import("@earendil-works/pi-coding-agent");
+  initTheme("dark");
+  ctx.modelRegistry.refresh = async () => ({ errors: new Map() });
+  ctx.ui.custom = async (factory) => {
+    const picker = factory({ requestRender() {} }, {}, {}, () => {});
+    try {
+      assert.equal(picker.currentModel, backup);
+      assert.equal(picker.filteredModels[picker.selectedIndex].model, backup);
+    } finally { picker.dispose(); }
+    return undefined;
+  };
+  await invoke("--sauron 1 cancelled");
+  assert.equal(state.active, undefined);
+}

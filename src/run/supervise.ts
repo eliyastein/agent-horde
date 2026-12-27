@@ -86,6 +86,7 @@ export async function spawnOne(
       run.controllers.delete(member.name);
       run.procs.delete(member.name);
     },
+    onAssistant: (text, refused) => run.sauron?.observe(member.name, text, refused),
     onFirstOutput,
   });
   run.sessionCosts = [...(run.sessionCosts ?? []), member.usage.cost];

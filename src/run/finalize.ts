@@ -244,12 +244,13 @@ function annotateAnswer(run: HordeRun, answer: SettledAnswer, acceptance: { hash
  * claims of members that ended abnormally. Returns the released idea ids.
  */
 async function reconcileRun(run: HordeRun): Promise<number[]> {
-  const abnormalOwners = run.members
+  const participants = run.sauron ? [...run.members, run.sauron.member] : run.members;
+  const abnormalOwners = participants
     .filter((m) => m.endCause && m.endCause !== "completed")
     .map((m) => ({ name: m.name, cause: m.endCause ?? "unknown" }));
   const owners = Array.from(
     new Set([
-      ...run.members.map((member) => member.name),
+      ...participants.map((member) => member.name),
       ...run.cleanStopNames,
       ...abnormalOwners.map((owner) => owner.name),
     ]),
@@ -437,6 +438,10 @@ function writeRunReports(
     "SUMMARY.md",
     summaryMarkdown({ ...run, outcome, findings, ideas: ledgers.ideas, memberPosts, scopedReviews: reviewState.reviews, reviewMessages: reviewState.messages }, now),
   );
+  if (run.sauron) {
+    const { line, member } = run.sauron;
+    writeRunFile(run, "sauron.json", JSON.stringify({ line, turns: member.lifetimeTurns ?? 0, usage: member.lifetime }));
+  }
   const reportInput: RunReport = {
     ...run,
     outcome,
@@ -755,7 +760,7 @@ export async function finalizeRun(state: HordeState, swarm: Swarm, run: HordeRun
     sendReport(state, swarm, run, ledgers, now);
     await recordLifecycle(run, "run-end", {
       outcome: runOutcome(run), elapsedMs: Date.now() - run.startedAt, stopLabel: run.stopLabel,
-      spent: totalUsage(run.members).cost, budget: run.budget,
+      spent: totalUsage(run.members, run.sauron?.member).cost, budget: run.budget,
     });
     writeRunGraph(run);
   } catch (error) {

@@ -132,7 +132,7 @@ function queryFrom(query: URLSearchParams): number | "last" {
 function queryOwner(query: URLSearchParams): string | undefined {
   const value = query.get("owner");
   if (value === null || value === "") return undefined;
-  if (value !== "parent" && !MEMBER_RE.test(value)) throw new DashboardError(400, `invalid owner: ${value}`);
+  if (value !== "parent" && value !== "sauron" && !MEMBER_RE.test(value)) throw new DashboardError(400, `invalid owner: ${value}`);
   return value;
 }
 
@@ -167,7 +167,8 @@ function isProjectLive(src: DashboardSource): boolean {
 }
 
 function memberRunning(src: DashboardSource, runId: string, member: string): boolean {
-  const state = src.getActive().find((run) => run.id === runId)?.members.find((m) => m.name === member);
+  const run = src.getActive().find((r) => r.id === runId);
+  const state = member === "sauron" ? run?.sauron?.member : run?.members.find((m) => m.name === member);
   return state !== undefined && (state.status === "running" || state.status === "starting");
 }
 

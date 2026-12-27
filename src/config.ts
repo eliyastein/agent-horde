@@ -124,6 +124,7 @@ function buildArgs(config: Record<string, unknown>, file: string, cli: HordeConf
   const noVerifier = optionalFlag(config, "noVerifier");
   const untilStop = optionalFlag(config, "untilStop");
   if (cli.noVerifier || noVerifier) args.noVerifier = true;
+  if (cli.sauron) args.sauron = true;
   if (cli.untilStop || untilStop) args.untilStop = true;
   if (budget !== undefined) args.budget = budget;
   if (contextCap !== undefined) args.contextCap = contextCap;
