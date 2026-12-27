@@ -83,6 +83,18 @@ try {
   assert.equal(lines.length, 2);
   assert.match(lines[0], /your unchecked text says it lies outside the claim or criteria/);
   assert.match(lines[1], new RegExp(`your correction opens a request to member-3 on ${summary.id} only`));
+
+  // ---- E: a long dependency list is cut to its first eight ids and a count (#232) ----------------
+  const many = [];
+  for (let i = 0; i < 10; i++) many.push(await file("member-1", `Roster row ${i} holds the role\nper the registry entry`, `roster-row-${i}`));
+  const ids = many.map((f) => `F${f.id}`);
+  const roster = await publish("member-1", "roster.md", "ten roster rows\n", { dependsOn: ids });
+  const long = await command("member-2", reviewOf(roster, { correction: "row 3 names the wrong role" }));
+  assert.ok(long.note.includes(`${roster.id} depends on 10 findings (${ids.slice(0, 8).join(", ")} and 2 more): if one of them states`), long.note);
+  assert.ok(!long.note.includes(ids[8]), "the ninth id is counted, not named");
+  const eight = await publish("member-1", "roster-short.md", "eight roster rows\n", { dependsOn: ids.slice(0, 8) });
+  const exact = await command("member-2", reviewOf(eight, { correction: "row 3 names the wrong role" }));
+  assert.ok(exact.note.includes(`${eight.id} depends on ${ids.slice(0, 8).join(", ")}: if one of them states`), exact.note);
 } finally {
   fs.rmSync(cwd, { recursive: true, force: true });
 }
