@@ -48,4 +48,20 @@ await assert.rejects(finding("member-1"), new RegExp(`You hold #${first}, #${sec
 const filed = await finding("member-1", { idea: first });
 assert.match(filed.text, /F\d+/, "the same call with idea= is recorded");
 
-console.log(`PASS: issue 253 finding idea hint (${cwd})`);
+// Bug 4: `done` then `drop` reopened the idea and discarded the done note. The drop is refused,
+// the idea stays closed with its note, and its owner can still file under it.
+await act("member-1", { action: "done", id: second, note: "three sends audited, one wildcard target" });
+await assert.rejects(
+  act("member-1", { action: "drop", id: second, text: "to re-claim" }),
+  new RegExp(`idea #${second} is already done \\(three sends audited, one wildcard target\\); drop releases an open idea.*finding idea=${second}`),
+);
+const afterDrop = (await act("member-2", { action: "list" })).text;
+assert.match(afterDrop, new RegExp(`#${second} .*three sends audited`), "the closed idea keeps its result note");
+assert.match((await finding("member-1", { idea: second, text: "The wildcard target send in the outbound path leaks the token to any embedding frame" })).text, /F\d+/);
+const dead = await claimNew("member-2", "probe the legacy bridge for a reachable handler");
+await act("member-2", { action: "rule-out", id: dead, note: "bridge is compiled out of this build", unchecked: "none" });
+await assert.rejects(act("member-2", { action: "drop", id: dead }), new RegExp(`idea #${dead} is already ruled out`));
+const stillOpen = await claimNew("member-2", "trace the reply listener's fallback branch");
+assert.match((await act("member-2", { action: "drop", id: stillOpen, text: "out of time" })).text, /Dropped|dropped/, "an open claim still drops");
+
+console.log(`PASS: issue 253 finding idea hint and drop of a closed idea (${cwd})`);

@@ -4,6 +4,14 @@ Notable changes to agent-horde. The format follows Keep a Changelog; versions fo
 
 ## [Unreleased]
 
+### Fixed
+
+- `drop` of an idea that is already done or ruled out is refused (#253). It was applied: the idea
+  went back to the pool as open and its result note was discarded, so a member that closed an
+  idea and then dropped it "to re-claim" left the report showing work that produced nothing. The
+  refusal quotes the idea's note and names the two ways on: file under the idea with
+  `finding idea=<id>`, or add a new idea for further work.
+
 ## [0.11.0] - 2026-12-28
 
 ### Added

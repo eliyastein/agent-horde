@@ -230,6 +230,14 @@ export async function dropIdea(
   return withHordeLock(hordeDir, owner, () => {
     const doc = readIdeasDoc(hordeDir);
     const { index, idea } = requireIdea(doc, id);
+    if (idea.mark === "x" || idea.mark === "!") {
+      const closed = idea.mark === "x" ? "done" : "ruled out";
+      throw new Error(
+        `horde: idea #${id} is already ${closed}${idea.note ? ` (${idea.note})` : ""}; drop releases an open idea and ` +
+          "would discard that result. File what you found under it with finding idea=" + `${id}` +
+          ", or add a new idea for further work",
+      );
+    }
     if (idea.owner && idea.owner !== owner) {
       throw new Error(`horde: idea #${id} is claimed by ${idea.owner}; you can only drop ideas you claimed`);
     }
