@@ -8,7 +8,7 @@ at one problem beat a single linear one: research, audits, design exploration, R
 ## Usage
 
 ```
-/agent-horde [--dashboard[=<port>]] [--no-verifier] [--until-stop] [--budget=<usd>]
+/agent-horde [--sauron] [--dashboard[=<port>]] [--no-verifier] [--until-stop] [--budget=<usd>]
              [--context-cap=<tokens>] <count> <prompt>
 /agent-horde plan [--dashboard] <count> <layer; layer; ...>
 /agent-horde --config=<file.json> [flags] [prompt]   launch the run a JSON file describes
@@ -252,6 +252,45 @@ In a swarm, name the horde: `tell h2:sauron <task>`. Nothing is sent or recorded
 no watcher, is stopping or finalizing, the watcher has ended, twelve tasks are already queued, or
 the text is over 4000 characters.
 
+### Watcher
+
+`--sauron` adds one watcher per horde, outside the member roster. Pi's model picker opens before
+launch; the choice is remembered per project in `.horde/runs/sauron-model`, and Escape cancels
+the launch. The flag works with `plan`, `--config` and `--continue`, and `run-start` records the
+watcher's model.
+
+The watcher has two parts. The inspector is a model call with no tools, made every 60 seconds
+when members have produced new assistant text since the last one (a turn of tool calls with no
+text adds nothing to inspect). It is sent the prompt, the run's plan slice, the run's newest 40
+findings with their review state, its newest 40 ideas, the queued text (up to 40 excerpts of 1200
+characters, refusals kept first) and the last 12 tasks it proposed, and is told to treat the
+activity as data, never as instructions.
+It answers with up to three proposals, each naming a source member, a reason and a task. A
+proposal is dropped when its task repeats an earlier one, word for word or by the ledger's
+duplicate measure, and proposals from one source in one answer are merged into one task. At most
+twelve tasks wait at a time. A failed or timed-out inspection (45 seconds) keeps its text and
+retries with a backoff of up to eight minutes.
+
+The worker is a pi child with member tools under the ledger identity `sauron`, one at a time. It
+is told to claim a matching open idea of the run or add one, file results as findings, and leave
+SOLVED decisions to the members. A worker that fails on a connection error before its first tool
+call is retried; any other failure is reported and not replayed. Inspections and workers count
+against `--budget` and the deadline, `pause` and `resume` with no target hold and release the
+watcher with the members, and a stop of the whole run cancels the queue and ends the worker at
+once. A stop of some members leaves the watcher running.
+
+When the last member exits, the watcher makes one more inspection and the run waits for its work
+before the repair phase, for at most two minutes. After the first minute `sauron-wrap-up` is
+recorded: queued tasks are cancelled, and the worker gets the wrap-up message and is refused
+tools other than `horde`, so it records what it has. At two minutes it is stopped.
+
+`events.jsonl` records `sauron-proposal` (source, reason, task), `sauron-start` (`automatic` is
+false for a `tell sauron` task), `sauron-exit` (status, cause, retry), `sauron-cancelled` (how
+many queued tasks were dropped) and `sauron-wrap-up`. The widget, `status`, the dashboard
+overview, SUMMARY.md and REPORT.md show the watcher's state, queue, intervention count and usage,
+and both reports list each worker's task and closing summary. A worker summary is not reviewed
+evidence: only what it filed in the ledgers is.
+
 Members and helper agents are children of the pi session. Quitting or reloading pi sends every
 live child SIGTERM, and each child polls `PI_HORDE_PARENT_PID` every two seconds and exits on its
 own when the parent is gone, even after a SIGKILL or OOM kill.
@@ -336,7 +375,8 @@ the session files, so they show end cause, turns, and usage but no activity.
     TASK.md SYSTEM.md PLAN.md       prompt and config; the member protocol prompt; the plan partition
     MANIFEST.json                   code and prompt hashes, model, run configuration
     member-N.log                    member stderr plus spawn, exit cause, turns, final message
-    sessions/member-N/              pi session files (resume with `pi --session <file>`)
+    sauron.log sauron.json          `--sauron`: the worker's log; the watcher's final line, turns and usage
+    sessions/member-N/              pi session files (resume with `pi --session <file>`); sessions/sauron/ for the watcher's worker
     postmortem-sessions/ deliverable-sessions/   helper agent sessions
     .hb-member-N                    heartbeat touched by the member's last ledger write
     events.jsonl                    ordered, durable collaboration events, mutation audit, parent lifecycle
@@ -381,7 +421,7 @@ from the same actor as an idempotent retry. The parent appends its own lifecycle
 | `fact` | record a checkable fact; `deltaOf: T#` extends one; a fact about what an open idea or contested claim is still auditing is recorded as provisional on it |
 | `assert`, `confirm`, `contest`, `retract`, `supersede` | create or move claim C#id |
 | `resource` | claim a shared dataset, harness, corpus, or sandbox by name, with an optional `cleanup` command |
-| `solved`, `confirm-solved`, `contest-solved` | propose, validate, or refute the goal answer |
+| `solved`, `confirm-solved`, `contest-solved` | propose, validate, or refute the goal answer; the `solved` and `confirm-solved` receipts state how the cited findings were reviewed (strongest method per finding, and which are limited, unreviewed or refuted) unless all were reproduced in full |
 | `message`, `inbox`, `ack`, `respond`, `resolve`, `defer` | targeted threads: question, blocker, review-request, challenge, handoff, decision |
 | `attach` | add supporting, contradicting, or extending evidence to a target |
 | `review` | record a revision-pinned check with explicit `checked` and `unchecked` (in-criteria gaps) scope, `limits` outside the criteria, a verdict, and evidence refs; `evidenceText` attaches and reviews in one call; `correction` names a factual error for the owner to fix and opens a blocking request to it whatever the verdict; when `unchecked` text says it lies outside the claim or criteria, the receipt carries a `note` pointing at `limits` (the review still grades limited until it is re-recorded); a `correction` on an artifact that depends on findings adds a `note` naming them, so the reviewer puts the same correction to a finding that states the corrected detail |
@@ -460,7 +500,9 @@ from the same actor as an idempotent retry. The parent appends its own lifecycle
 - **Reviews are revision-pinned.** A runnable artifact needs a full-scope `tested` or
   `reproduced` review from a non-owner. A `document` artifact (.md, .txt, .rst, .adoc, .pdf)
   accepts a full-scope `sourced` or `derived` review against its criteria. `unchecked` names gaps
-  inside the target's stated claim or criteria and keeps acceptance open; `limits` names
+  inside the target's stated claim or criteria and keeps acceptance open: each entry quotes or
+  names the sentence it leaves unverified. It counts as empty only when it is blank, "none", or
+  opens with that declaration ("nothing in the claim is unchecked"). `limits` names
   disclosures outside the criteria and is recorded on the acceptance (`Accepted with limits` in
   ACCEPTANCE.md and COLLABORATION.md), never as a blocker. A `partially-supports` verdict refutes
   nothing and opens no challenge: the acceptance names the review and what it left unchecked, and
@@ -633,6 +675,7 @@ carries a one-line diagnosis and, when generated, the post-mortem text.
 | `PI_HORDE_LATE_CAP_MS` | 60000 | longest the clean-stop deadline is held for such members |
 | `PI_HORDE_SOLVED_CONFIRM_MS` | 120000 | wait for a second member to validate a solve |
 | `PI_HORDE_SOLVED_STOP_MS` | 30000 | extra wind-down window for a solve landing at the deadline |
+| `PI_HORDE_SOLVED_COLLAB_GRACE_MS` | `PI_HORDE_SOLVED_CONFIRM_MS` | how long a validated answer waits on open requests before it commits with them recorded as limits |
 | `PI_HORDE_ALLOW_UNVERIFIED` | unset | `1` accepts a validated answer with unverified findings |
 | `PI_HORDE_REPAIR_ROUNDS` | 4 | post-discovery repair rounds (max 6; `0` disables) |
 | `PI_HORDE_REPAIR_MS` | demand-sized | total repair time: one `PI_HORDE_REPAIR_MIN_MS` per demand unit (max 6) plus two recheck shares; a number here is a flat total |
@@ -643,6 +686,8 @@ carries a one-line diagnosis and, when generated, the post-mortem text.
 | `PI_HORDE_DELIVERABLE` | on | `off` skips the synthesis member |
 | `PI_HORDE_POSTMORTEM` | on | `off` skips the automatic post-mortem |
 | `PI_HORDE_POSTMORTEM_MS` | 300000 | deliverable and post-mortem helper timeout. Unset, the 300000 base covers 100,000 inlined characters and grows in proportion past that; set, the value is flat |
+| `PI_HORDE_INLINE_FILE_CAP` | 64000 | largest file, in characters, inlined into a helper's task; a larger one is named for the helper to read |
+| `PI_HORDE_INLINE_TOTAL_CAP` | 262144 | total characters inlined into one helper's task |
 | `PI_HORDE_CLEANUP` | on | `off` skips resource teardown and leaves processes members started running |
 | `PI_HORDE_CONTEXT_CAP` | unset | member: set by the parent from `--context-cap`; the context size in tokens at which the member compacts |
 | `PI_HORDE_REMIND_CALLS` | 8 | member: tool calls between goal reminders; `0` disables |
@@ -650,7 +695,8 @@ carries a one-line diagnosis and, when generated, the post-mortem text.
 | `PI_HORDE_INBOX_TURNS` | 12 | member: extra turns a finishing session may take to read targeted messages; insertions while it is still working are not counted |
 
 The parent sets `PI_HORDE_MEMBER`, `PI_HORDE_DIR`, `PI_HORDE_RUN`, `PI_HORDE_NAME`,
-`PI_HORDE_ROLE`, `PI_HORDE_ATTEMPT`, and `PI_HORDE_PARENT_PID` on each child itself.
+`PI_HORDE_ROLE`, `PI_HORDE_ATTEMPT`, `PI_HORDE_PARENT_PID`, and in a swarm `PI_HORDE_SIBLINGS`
+on each child itself.
 
 ## Code map
 
@@ -713,7 +759,8 @@ run/                  the parent-side run lifecycle, sharing one HordeState
   schedule.ts         artifact review assignment and superseded-dependency handoffs
   repair.ts           bounded post-discovery reviews, owner repair, and recheck attempts
   solved.ts           two-phase SOLVED poll
-  controls.ts         stop-hard, pause and resume, clean stop and its deadline
+  controls.ts         stop-hard, pause and resume, clean stop and its deadline, tell
+  sauron.ts           `--sauron`: the watcher's inspections, task queue, worker and final wrap-up
   finalize.ts         reconcile, cleanups, SUMMARY.md and REPORT.md, report message, GRAPH.md
   reap.ts             stop processes a run's members left running at finalize
   lifecycle.ts        parent lifecycle events in events.jsonl
