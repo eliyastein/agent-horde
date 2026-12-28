@@ -207,7 +207,15 @@ async function postAction({ hordeDir, member, params }: ActionContext): Promise<
 /** A finding is filed under a claimed idea, unless it attaches evidence to another finding. */
 function checkFindingIdea({ hordeDir, member, params }: ActionContext): void {
   if (params.idea === undefined) {
-    throw new Error("horde: finding idea is required; claim the work before reporting it");
+    // Name the parameter and the caller's claims: a member that held its claim read the old
+    // "claim the work before reporting it" as a claim problem and never added idea= (#253).
+    const held = listIdeas(hordeDir).filter((entry) => entry.mark === "~" && entry.owner === member).map((entry) => entry.id);
+    const hint = held.length === 1
+      ? `You hold #${held[0]}: repeat the call with idea=${held[0]}`
+      : held.length > 1
+        ? `You hold ${held.map((id) => `#${id}`).join(", ")}: repeat the call with idea=<the one this result belongs to>`
+        : "You hold no idea: claim one, or add and claim one, then repeat the call with idea=<its id>";
+    throw new Error(`horde: finding is missing the idea parameter, the id of the idea this result belongs to. ${hint}`);
   }
   const idea = listIdeas(hordeDir).find((entry) => entry.id === params.idea);
   if (!idea) throw new Error(`horde: idea #${params.idea} does not exist`);

@@ -60,6 +60,12 @@ Notable changes to agent-horde. The format follows Keep a Changelog; versions fo
 
 ### Fixed
 
+- A `finding` call without `idea` is refused with the name of the missing parameter and the ideas
+  the caller holds, down to the exact `idea=N` to add when it holds one (#253). The refusal used
+  to read "finding idea is required; claim the work before reporting it". A `--sauron` worker that
+  already held its claim took that as a claim problem during its wrap-up: it re-claimed, closed
+  and dropped the idea, repeated the same call four times, and was stopped with its finding
+  unfiled.
 - REPORT.md's per-member line counts every session of a member (#232). It showed the turns and
   tokens of the member's last session only, so a member that was reset or resumed had one total
   in REPORT.md and a larger one in SUMMARY.md (277 against 415 turns in one run).
