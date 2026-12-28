@@ -40,6 +40,15 @@ Notable changes to agent-horde. The format follows Keep a Changelog; versions fo
   coverage, so an entry quoting a claim sentence such as "None of the routes enforce auth" as left
   unverified, or a gap followed by "nothing else left", was read as no gap.
 
+- The receipt of `solved` and of `confirm-solved` states how the findings the answer cites were
+  reviewed (#208): how many have `reproduced`, `tested`, `derived` or `sourced` as the strongest
+  method of a supporting current-revision review, how many have a full-scope review, and which
+  are limited, unreviewed or refuted. It says to word the answer and the confirmation to match
+  and to file a check as evidence before mentioning it. Nothing is added when every cited finding
+  was reproduced in full. Before, an answer said all 12 findings were independently reproduced
+  over 9 `reproduced` and 3 `tested` reviews, and a confirmation called 11 limited reviews full
+  support.
+
 ### Fixed
 
 - REPORT.md's per-member line counts every session of a member (#232). It showed the turns and
