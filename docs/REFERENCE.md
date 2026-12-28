@@ -18,6 +18,7 @@ at one problem beat a single linear one: research, audits, design exploration, R
 /agent-horde stop-clean [postmortem] [target] [--grace <s>]
 /agent-horde pause | resume [target]                 SIGSTOP / SIGCONT, Unix only
 /agent-horde tell [target] <text>                    send running members an instruction
+/agent-horde tell sauron <task>                      hand the --sauron watcher a task to run
 /agent-horde help
 ```
 
@@ -238,6 +239,16 @@ stopping or finalizing takes no instruction; the text is limited to 4000 charact
 parent writes as `operator`: an instruction in a member's event is ignored. The collaboration page
 and COLLABORATION.md list the instructions with who had them delivered, and the run graph shows
 each as a box in the parent lane linked to a `told` mark in each recipient's lane.
+
+`tell sauron <task>` hands the watcher of a `--sauron` run a task from you. It is recorded as a
+`sauron-proposal` event with `source: "operator"` and queued for the watcher's worker, which
+starts it at once when idle and otherwise after the tasks ahead of it; no inspection is involved.
+The worker runs it like the watcher's own follow-up tasks (member tools, ledger identity
+`sauron`, the run's budget and deadline, cancelled by a stop) and is told the task comes from
+you. Its summary appears in the Sauron section of REPORT.md and SUMMARY.md as "From operator".
+In a swarm, name the horde: `tell h2:sauron <task>`. Nothing is sent or recorded when the run has
+no watcher, is stopping or finalizing, the watcher has ended, twelve tasks are already queued, or
+the text is over 4000 characters.
 
 Members and helper agents are children of the pi session. Quitting or reloading pi sends every
 live child SIGTERM, and each child polls `PI_HORDE_PARENT_PID` every two seconds and exits on its

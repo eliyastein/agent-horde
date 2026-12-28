@@ -5,7 +5,7 @@ import type { HordeRunArgs, HordeTarget } from "../args.js";
 import { clearCleanStop } from "../ledger/run-signals.js";
 import { terminateAllChildren } from "../member.js";
 import { formatStatusReport } from "../prompt.js";
-import { requestCleanStop, resolveTargets, setPaused, stopHard, targetMembers, tellMembers } from "./controls.js";
+import { requestCleanStop, resolveTargets, setPaused, stopHard, targetMembers, tellMembers, tellSauron } from "./controls.js";
 import type { RunSelection } from "./controls.js";
 import { stopRunTimers } from "./finalize.js";
 import { closeDashboard, startSwarm } from "./launch.js";
@@ -92,6 +92,11 @@ export async function handleHordeCommand(
       const selections = select(state, parsed.target, ctx);
       if (!selections) return;
       for (const { run, target } of selections) await tellMembers(run, target, ctx, parsed.text);
+      return;
+    }
+    case "tell-sauron": {
+      const swarm = requireActive(state, ctx);
+      if (swarm) await tellSauron(swarm, parsed.horde, ctx, parsed.text);
       return;
     }
     case "config":
