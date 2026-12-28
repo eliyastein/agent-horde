@@ -82,7 +82,9 @@ tools.
    `unchanged`. A thread that two consecutive completed attempts did not move (same state and
    response revision) is held back from that member until another member changes it; a member
    whose whole queue is held is recorded as `repair-skipped` with reason `no-progress` and costs
-   later rounds nothing. Within a queue, blockers and requests about the pending answer come
+   later rounds nothing. A member the user stopped by name stays down: its queue is recorded once
+   as `repair-skipped` with reason `stopped-by-user`, is not counted in the budget, and opens no
+   phase when nobody else has work. Within a queue, blockers and requests about the pending answer come
    first, then the parent's request to republish an artifact against a moved dependency, then
    review requests, so a revision about to be replaced is not reviewed first. Each round serves a member at most once, but a round other than the last
    ends early when the only blocking threads left belong to members it already served, so a
