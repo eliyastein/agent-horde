@@ -860,7 +860,7 @@ export function renderFindings(vm: FindingsVm, ctx: RenderContext): string {
   const open = vm.open.length > 0 ? vm.open.join(",") : undefined;
   const body =
     `<p>view: ${vm.view} ${link(`${scopeBase(ctx.scope)}/findings${query({ view: other, open })}`, `[${other}]`)}</p>` +
-    (vm.watcherPost ? `<h2>${authorLink("sauron", vm.run)}: latest board post</h2>${pre(vm.watcherPost)}` : "") +
+    (vm.watcherPost ? `<h2>${authorLink("sauron", vm.run)}: latest board post, ${e(vm.watcherPost.time)}</h2>${pre(vm.watcherPost.text)}` : "") +
     findingsBody(vm, ctx);
   return page("findings", [{ text: "findings" }], body, ctx);
 }

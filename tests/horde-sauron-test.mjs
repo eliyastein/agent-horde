@@ -9,7 +9,7 @@ if (process.argv.includes("--mode")) {
   const watcher = process.env.PI_HORDE_NAME === "sauron";
   if (watcher) {
     const { postBoard } = await createJiti(import.meta.url).import("../src/ledger/board.ts");
-    await postBoard(process.env.PI_HORDE_DIR, process.env.PI_HORDE_NAME, "Comparison complete");
+    await postBoard(process.env.PI_HORDE_DIR, process.env.PI_HORDE_NAME, "sauron: Comparison complete");
   }
   const text = watcher ? "Recorded results" : "I cannot complete the comparison.";
   const usage = { input: 10, output: 5, cost: { total: watcher ? 0 : 0.25 } };
@@ -79,7 +79,7 @@ if (process.argv.includes("--mode")) {
   assert.equal(output.match(/\[horde\] spawn:/g).length, 1);
   assert.match(watcher.line, /1 intervention/);
   const { lastBoardPostsByMember } = await jiti.import("../src/ledger/board.ts");
-  assert.equal(lastBoardPostsByMember(run.hordeDir, run.id).get("sauron"), "Comparison complete");
+  assert.equal(lastBoardPostsByMember(run.hordeDir, run.id).get("sauron"), "sauron: Comparison complete");
   const { loadRunOverview } = await jiti.import("../src/dashboard-data.ts");
   const overview = loadRunOverview({ hordeDir: run.hordeDir, getActive: () => [] }, run.id);
   assert.match(overview.watcher, /1 intervention/);
@@ -97,8 +97,10 @@ if (process.argv.includes("--mode")) {
   assert.equal(page("/members/sauron/log").status, 200);
   assert.equal(page("/members/sauron-2").status, 400);
   const findings = page("/findings").body;
-  assert.match(findings, /latest board post/);
-  assert.match(findings, /Comparison complete/);
+  // The heading carries the post's time, and the author's name the heading gives is not repeated (#253).
+  assert.match(findings, /latest board post, \d{2}:\d{2}:\d{2}<\/h2>/);
+  assert.match(findings, /<pre[^>]*>Comparison complete/);
+  assert.doesNotMatch(findings, /sauron: Comparison complete/);
   assert.match(findings, /no findings/); // A post alone never creates evidence.
   const { deliverableTask } = await jiti.import("../src/run/synthesis.ts");
   assert.match(deliverableTask(run), /Sauron section of REPORT.md/);
