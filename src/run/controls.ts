@@ -188,6 +188,37 @@ export async function tellMembers(run: HordeRun, target: RunTarget, ctx: Extensi
   }
 }
 
+/**
+ * `tell sauron`: hand the watcher of one horde a task from the user. Its worker runs the task as it
+ * runs the watcher's own proposals, without an inspection first.
+ */
+export async function tellSauron(swarm: Swarm, horde: number | undefined, ctx: ExtensionCommandContext, text: string): Promise<void> {
+  if (horde === undefined && swarm.runs.length > 1) {
+    ctx.ui.notify(`${swarm.runs.length} hordes are running; name one: /agent-horde tell hN:sauron <task>`, "error");
+    return;
+  }
+  const run = horde === undefined ? swarm.runs[0] : swarm.runs.find((candidate) => candidate.horde === horde);
+  if (!run) {
+    ctx.ui.notify(`no horde ${hordeLabel(horde ?? 0)} in this run`, "error");
+    return;
+  }
+  if (!run.sauron) {
+    ctx.ui.notify(`${prefix(run)}this run has no watcher; start a run with --sauron to use tell sauron`, "error");
+    return;
+  }
+  if (run.stopped || run.reported || run.finalized) {
+    ctx.ui.notify(`${prefix(run)}the run is stopping or finalizing; nothing was sent`, "error");
+    return;
+  }
+  if (text.length > TELL_MAX_CHARS) {
+    ctx.ui.notify(`${prefix(run)}the task is ${text.length} characters; the limit is ${TELL_MAX_CHARS}`, "error");
+    return;
+  }
+  const refused = await run.sauron.assign(text);
+  if (refused) ctx.ui.notify(`${prefix(run)}${refused}; nothing was sent`, "error");
+  else ctx.ui.notify(`${prefix(run)}task handed to sauron; its worker runs it ${run.sauron.pending.length ? "after the tasks ahead of it" : "now"}`, "info");
+}
+
 export function stopHard(run: HordeRun, target: RunTarget, ctx: ExtensionCommandContext): void {
   const members = targetMembers(run, target, ctx);
   if (!members) return;

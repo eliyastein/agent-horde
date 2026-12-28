@@ -26,6 +26,15 @@ Notable changes to agent-horde. The format follows Keep a Changelog; versions fo
   show the watcher's state, interventions and worker summaries, and `run-start` records its
   model. The flag works with `--config` and `--continue`.
 
+- `/agent-horde tell sauron <task>` hands the watcher of a `--sauron` run a task from the user
+  (#251). The task is recorded as a `sauron-proposal` event with `source: "operator"` and goes
+  straight to the watcher's worker, which starts it when idle and otherwise after the tasks ahead
+  of it. The worker is told the task comes from the user, and its summary is listed in REPORT.md
+  and SUMMARY.md as "From operator". In a swarm the horde is named: `tell h2:sauron <task>`.
+  Nothing is sent when the run has no watcher, is stopping, or already has twelve tasks queued.
+  Before, `tell sauron <text>` was read as an instruction starting with the word "sauron" and
+  sent to every running member.
+
 ### Changed
 
 - The member guidance for `review` gives a test for sorting a caveat into `unchecked` or `limits`
