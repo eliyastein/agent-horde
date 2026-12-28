@@ -787,6 +787,55 @@ function notingScopedRuleOuts(handler: ActionHandler): ActionHandler {
   };
 }
 
+const REVIEW_METHODS = ["reproduced", "tested", "derived", "sourced"] as const;
+const REVIEW_STATUS_LABELS: Record<string, string> = {
+  limited: "reviewed with unchecked scope",
+  unreviewed: "not reviewed",
+  disputed: "refuted by a review",
+  legacy: "carrying a verified label and no review",
+};
+const REVIEW_RECORD_NAMED = 8;
+
+/**
+ * How the findings an answer cites were reviewed: the strongest method a supporting review of each
+ * current revision records, and the findings short of a full-scope review. Undefined when the answer
+ * cites no finding, or when every cited finding has a full-scope review and was reproduced.
+ */
+export function citedReviewRecord(hordeDir: string, runId: string, answer: string): string | undefined {
+  const cited = listFindingsForRun(hordeDir, runId).filter((f) => f.supersededBy === undefined && new RegExp(`\\bF${f.id}\\b`).test(answer));
+  if (!cited.length) return undefined;
+  const { reviews, messages } = collaborationState(hordeDir, runId);
+  const methods = new Map<string, number>();
+  const short = new Map<string, string[]>();
+  for (const finding of cited) {
+    const state = findingReviewState(finding, reviews, messages);
+    const latest = [...new Map(state.reviews.map((r) => [r.actor, r])).values()].filter((r) => r.verdict === "supports" || r.verdict === "partially-supports");
+    const method = REVIEW_METHODS.find((m) => latest.some((r) => r.support === m));
+    if (method) methods.set(method, (methods.get(method) ?? 0) + 1);
+    if (state.status !== "full") short.set(state.status, [...(short.get(state.status) ?? []), `F${finding.id}`]);
+  }
+  if (!short.size && methods.get("reproduced") === cited.length) return undefined;
+  const methodText = REVIEW_METHODS.filter((m) => methods.has(m)).map((m) => `${methods.get(m)} ${m}`).join(", ") || "no supporting review";
+  const named = (ids: string[]): string => ids.length > REVIEW_RECORD_NAMED ? `${ids.slice(0, REVIEW_RECORD_NAMED).join(", ")} and ${ids.length - REVIEW_RECORD_NAMED} more` : ids.join(", ");
+  const shortText = [...short].map(([status, ids]) => `${ids.length} ${REVIEW_STATUS_LABELS[status] ?? status} (${named(ids)})`).join("; ");
+  const fullCount = cited.length - [...short.values()].reduce((sum, ids) => sum + ids.length, 0);
+  return `Note: the reviews of the ${cited.length} cited finding${cited.length === 1 ? "" : "s"} record, by strongest method, ${methodText}; ` +
+    `${fullCount} ${fullCount === 1 ? "has" : "have"} a full-scope review${shortText ? `, ${shortText}` : ""}. ` +
+    "The answer and a confirmation state method and coverage as these reviews record them, " +
+    "and a check they mention is filed as evidence first (attach or review).";
+}
+
+/** The receipt of a proposal or its validation states the review record of the cited findings (#208). */
+function notingReviewRecord(handler: ActionHandler): ActionHandler {
+  return async (ctx) => {
+    const result = await handler(ctx);
+    if (!ctx.runId) return result;
+    const answer = ctx.params.action === "solved" ? ctx.params.text : readSolved(path.join(ctx.hordeDir, "runs", ctx.runId))?.text;
+    const note = answer ? citedReviewRecord(ctx.hordeDir, ctx.runId, answer) : undefined;
+    return note ? { ...result, text: `${result.text}\n${note}` } : result;
+  };
+}
+
 const HANDLERS: Partial<Record<HordeToolParams["action"], ActionHandler>> = {
   list: listAction,
   post: postAction,
@@ -807,8 +856,8 @@ const HANDLERS: Partial<Record<HordeToolParams["action"], ActionHandler>> = {
   claims: claimsAction,
   resource: resourceAction,
   resources: resourcesAction,
-  solved: notingScopedRuleOuts(solvedAction),
-  "confirm-solved": notingScopedRuleOuts(confirmSolvedAction),
+  solved: notingReviewRecord(notingScopedRuleOuts(solvedAction)),
+  "confirm-solved": notingReviewRecord(notingScopedRuleOuts(confirmSolvedAction)),
   "contest-solved": contestSolvedAction,
   concerns: concernsAction,
   verify: verifyAction,
