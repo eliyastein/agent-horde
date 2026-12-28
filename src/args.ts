@@ -22,6 +22,7 @@ export const USAGE = [
   "                                          additionally run a post-mortem on the run",
   "       /agent-horde pause [target]        suspend members (SIGSTOP)",
   "       /agent-horde resume [target]       resume suspended members (SIGCONT)",
+  "       /agent-horde tell sauron <task>  hand the --sauron watcher a task its worker runs",
   "       /agent-horde tell [target] <text>  send running members an instruction; each reads it",
   "                                          at its next turn. Name 'all' first when the text",
   "                                          itself starts with a number or a target",
@@ -86,6 +87,7 @@ type HordeArgs =
       contextCap?: number | undefined;
     }
   | { kind: "tell"; target: HordeTarget; text: string }
+  | { kind: "tell-sauron"; horde?: number; text: string }
   | {
       /** `/agent-horde --config=<file>`: the file is read and checked at launch, not here. */
       kind: "config";
@@ -173,12 +175,20 @@ function parseTargets(raw: string): HordeTarget | undefined {
 const TARGET_ERROR = "invalid target; use all, member-N, N, hN, or hN:member-M";
 
 const TELL_ERROR = "tell usage: /agent-horde tell [target] <text>";
+const TELL_SAURON_ERROR = "tell sauron usage: /agent-horde tell sauron <task>, or tell hN:sauron <task> in a swarm";
 
 /**
  * `tell [target] <text>`: the leading tokens that read as targets are the target, the rest is the
  * instruction, kept as typed. No leading target means every member.
  */
-function parseTell(rest: string): { target: HordeTarget; text: string } | { error: string } {
+function parseTell(rest: string): { target: HordeTarget; text: string } | { horde?: number; task: string } | { error: string } {
+  const watcher = /^(?:(h\d+):)?sauron(?:[\s,]+|$)/i.exec(rest.trim());
+  if (watcher) {
+    const horde = watcher[1] === undefined ? undefined : hordeIndex(watcher[1]);
+    const task = rest.trim().slice(watcher[0].length).trim();
+    if (task === "" || (watcher[1] !== undefined && horde === undefined)) return { error: TELL_SAURON_ERROR };
+    return { ...(horde === undefined ? {} : { horde }), task };
+  }
   const items: TargetItem[] = [];
   let all = false;
   let text = rest.trim();
@@ -492,7 +502,9 @@ export function parseHordeArgs(raw: string): HordeArgs {
     }
     case "tell": {
       const parsed = parseTell(rest);
-      return "error" in parsed ? { kind: "usage", error: parsed.error } : { kind: "tell", ...parsed };
+      if ("error" in parsed) return { kind: "usage", error: parsed.error };
+      if ("task" in parsed) return { kind: "tell-sauron", ...(parsed.horde === undefined ? {} : { horde: parsed.horde }), text: parsed.task };
+      return { kind: "tell", ...parsed };
     }
     case "plan":
       return parsePlan(rest, leading);

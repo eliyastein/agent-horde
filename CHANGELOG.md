@@ -26,6 +26,15 @@ Notable changes to agent-horde. The format follows Keep a Changelog; versions fo
   show the watcher's state, interventions and worker summaries, and `run-start` records its
   model. The flag works with `--config` and `--continue`.
 
+- `/agent-horde tell sauron <task>` hands the watcher of a `--sauron` run a task from the user
+  (#251). The task is recorded as a `sauron-proposal` event with `source: "operator"` and goes
+  straight to the watcher's worker, which starts it when idle and otherwise after the tasks ahead
+  of it. The worker is told the task comes from the user, and its summary is listed in REPORT.md
+  and SUMMARY.md as "From operator". In a swarm the horde is named: `tell h2:sauron <task>`.
+  Nothing is sent when the run has no watcher, is stopping, or already has twelve tasks queued.
+  Before, `tell sauron <text>` was read as an instruction starting with the word "sauron" and
+  sent to every running member.
+
 ### Changed
 
 - The member guidance for `review` gives a test for sorting a caveat into `unchecked` or `limits`
@@ -39,6 +48,15 @@ Notable changes to agent-horde. The format follows Keep a Changelog; versions fo
   "none" followed anywhere by "unchecked", "unverified" or "left" graded the review as full
   coverage, so an entry quoting a claim sentence such as "None of the routes enforce auth" as left
   unverified, or a gap followed by "nothing else left", was read as no gap.
+
+- The receipt of `solved` and of `confirm-solved` states how the findings the answer cites were
+  reviewed (#208): how many have `reproduced`, `tested`, `derived` or `sourced` as the strongest
+  method of a supporting current-revision review, how many have a full-scope review, and which
+  are limited, unreviewed or refuted. It says to word the answer and the confirmation to match
+  and to file a check as evidence before mentioning it. Nothing is added when every cited finding
+  was reproduced in full. Before, an answer said all 12 findings were independently reproduced
+  over 9 `reproduced` and 3 `tested` reviews, and a confirmation called 11 limited reviews full
+  support.
 
 ### Fixed
 
@@ -55,6 +73,9 @@ Notable changes to agent-horde. The format follows Keep a Changelog; versions fo
 - The `--sauron` watcher sees what the run has recorded (#244). Each inspection now includes the
   run's findings with their review state and its ideas, so a member saying it did not verify a
   finding is no longer read as a gap when another member has reviewed it in full.
+- The `--sauron` watcher drops a proposal that restates a task it already proposed (#244). Only
+  an identical task text was caught, so the watcher model reworded a task its worker had just
+  claimed and it was queued a second time; the second worker found the work done.
 - The `--sauron` worker is asked to record its work 60 seconds before its final window closes
   (#244): it gets the wrap-up message, tools other than `horde` are refused, and queued tasks are
   cancelled. Before, it was killed at the end of the window with nothing filed.
