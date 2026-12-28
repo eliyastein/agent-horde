@@ -60,6 +60,12 @@ Notable changes to agent-horde. The format follows Keep a Changelog; versions fo
 
 ### Fixed
 
+- The repair phase leaves out members the user stopped by name (#253). Their queued requests were
+  counted when the phase was sized, and each attempt then returned at once, so a run recorded a
+  repair phase with three queued items that ended 100 ms later with no tokens spent and no reason.
+  Such members are now recorded once in a `repair-skipped` event with reason `stopped-by-user`,
+  the phase opens only when another member has work, and SUMMARY.md's repair line names them as
+  not attempted after a user stop.
 - A `finding` call without `idea` is refused with the name of the missing parameter and the ideas
   the caller holds, down to the exact `idea=N` to add when it holds one (#253). The refusal used
   to read "finding idea is required; claim the work before reporting it". A `--sauron` worker that

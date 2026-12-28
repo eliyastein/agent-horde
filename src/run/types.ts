@@ -52,6 +52,8 @@ export interface HordeRun extends MemberRunInfo {
   repairTokens?: number;
   /** Members whose queued repair work was skipped because the budget could not fund an attempt. */
   repairSkipped?: string[];
+  /** Members with queued repair work that a stop by the user kept down. */
+  repairStopped?: string[];
   /** Members whose remaining repair threads their own completed attempt could not move. */
   repairStalled?: string[];
   /** True when a user command or session shutdown ended the run. */

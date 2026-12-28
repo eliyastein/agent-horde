@@ -384,6 +384,41 @@ if (process.argv.includes("--mode")) {
   await drainRepairs(launch);
   assert.equal(members[0].repairs, 1, "explicit user-stop authority is preserved independently of stopped flag");
   run.userStop = false;
+  // A member the user stopped by name stays down: its queue opens no phase and funds no attempt,
+  // and the skip is recorded once (#253). Another member's queue in the same run is still served.
+  const stoppedCase = async (id, alsoAsk, stopped) => {
+    const dir = path.join(hordeDir, "runs", id);
+    fs.mkdirSync(path.join(dir, "artifacts"), { recursive: true });
+    fs.writeFileSync(path.join(dir, "TASK.md"), "Members: 3\n");
+    fs.writeFileSync(path.join(dir, "SYSTEM.md"), "fixture");
+    fs.writeFileSync(path.join(dir, "artifacts/notes.txt"), "fixed: positive and negative controls\n");
+    const artifact = JSON.parse((await runCollaborationAction({ hordeDir, runId: id, actor: "member-1" }, { action: "artifact", artifactPath: "artifacts/notes.txt", criteria: "positive and negative controls" })).text).artifact;
+    for (const to of ["member-3", ...alsoAsk]) {
+      await runCollaborationAction({ hordeDir, runId: id, actor: "member-1" }, { action: "message", target: artifact.id, to, kind: "question", text: `is the control set complete, ${to}?` });
+    }
+    const caseMembers = [1, 2, 3].map((n) => Object.assign(newMemberState(n), { status: "done", endCause: "completed" }));
+    for (const member of caseMembers) if (stopped.includes(member.name)) member.stoppedBy = "stopped by user";
+    const caseRun = { ...run, id, runDir: dir, members: caseMembers, count: 3, verifier: undefined, repairTokens: 0, repairSkipped: undefined, repairStopped: undefined, controller: new AbortController(), controllers: new Map(), procs: new Map() };
+    await drainRepairs({ ...launch, run: caseRun, roles: Array(3).fill("fixture") });
+    const events = readEvents(hordeDir, id);
+    return { caseRun, events, starts: events.filter((e) => e.action === "repair-start").map((e) => e.actor), skips: events.filter((e) => e.action === "repair-skipped") };
+  };
+  const onlyStopped = await stoppedCase("20261228-500006", [], ["member-2", "member-3"]);
+  assert.deepEqual(onlyStopped.starts, [], "no attempt for a stopped member");
+  assert.equal(onlyStopped.events.filter((e) => e.action === "phase-start").length, 0, "no repair phase opens for work nobody may run");
+  assert.equal(onlyStopped.skips.length, 1);
+  assert.equal(onlyStopped.skips[0].payload.reason, "stopped-by-user");
+  assert.ok(onlyStopped.skips[0].payload.members.some((m) => m.member === "member-3" && m.messages.length === 1));
+  assert.ok(onlyStopped.caseRun.repairStopped.includes("member-3"));
+  const stoppedNames = onlyStopped.caseRun.repairStopped.join(", ");
+  assert.equal(onlyStopped.caseRun.repairSkipped, undefined, "a user stop is not reported as a budget skip");
+  const { summaryMarkdown } = await jiti.import("../src/prompt.ts");
+  assert.match(summaryMarkdown({ ...onlyStopped.caseRun, startedAt: Date.now() - 1000, finishedAt: Date.now() }), new RegExp(`Repair: 0 attempt\\(s\\), ${onlyStopped.caseRun.repairStopped.length} not attempted after a user stop \\(${stoppedNames}\\)\\.`));
+  const mixed = await stoppedCase("20261228-500007", ["member-2"], ["member-3"]);
+  assert.deepEqual([...new Set(mixed.starts)], ["member-2"], "the running member's queue is still served");
+  assert.equal(mixed.events.find((e) => e.action === "phase-start" && e.payload.phase === "repair").payload.budget.queued, 1, "the budget counts only the member that can run");
+  assert.deepEqual(mixed.skips.filter((e) => e.payload.reason === "stopped-by-user").map((e) => e.payload.members.map((m) => m.member)), [["member-3"]]);
+
   run.controller.abort();
   await drainRepairs(launch);
   assert.equal(members[0].repairs, 1, "an aborted parent cannot start repairs");
