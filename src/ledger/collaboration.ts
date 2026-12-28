@@ -215,14 +215,18 @@ export function latestArtifactReviews(state: CollaborationState, artifact: Artif
  * Empty, or an explicit "nothing unchecked" declaration ("none", "n/a", "nothing in the claim is
  * unchecked"), is full coverage; any other prose names a concrete gap. Coverage is graded from this,
  * not from the string's length, so a reviewer who writes the negation in prose is not miscounted as
- * limited (#148).
+ * limited (#148). The negation has to open the field: a short first clause that starts with "nothing"
+ * or "none" and ends on the unchecked word, with no quotation. An entry that quotes a claim sentence
+ * ('"None of the routes enforce auth" is left unverified') or adds a negation after a gap ("replay
+ * not run; nothing else left") names a gap (#210).
  */
 export function hasUncheckedScope(unchecked: string | undefined): boolean {
   const text = (unchecked ?? "").trim().toLowerCase().replace(/[.!]+$/, "").trim();
   if (text === "") return false;
   const bare = text.replace(/\s+(declared|unchecked|remaining|outstanding)$/, "").trim();
   if (["none", "nothing", "n/a", "na", "nil", "null"].includes(bare)) return false;
-  if (/\b(nothing|none)\b.*\b(unchecked|uncovered|unverified|left|outstanding)\b/.test(text)) return false;
+  const firstClause = (text.split(/[.;:]/)[0] ?? "").trim();
+  if (/^(nothing|none)(\s+[\w#'-]+){0,6}\s+(unchecked|uncovered|unverified|left|outstanding)$/.test(firstClause)) return false;
   return true;
 }
 

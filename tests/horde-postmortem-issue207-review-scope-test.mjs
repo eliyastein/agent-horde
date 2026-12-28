@@ -64,3 +64,12 @@ state = collaborationState(hordeDir, id);
 assert.equal(status(fOut), "full", "re-recording with the disclosure in limits grades full");
 
 console.log(`PASS: issue 207 out-of-claim review notes (${cwd})`);
+
+// #210: members get a test they can apply per caveat, in the system prompt and on the tool parameter.
+const { memberSystemPrompt } = await jiti.import("../src/prompt.ts");
+const { HordeParams } = await jiti.import("../src/tool/params.ts");
+const guidance = memberSystemPrompt({ hordeDir, count: 4 }).replace(/\s+/g, " ");
+assert.match(guidance, /each unchecked entry quotes or names the sentence of the claim or criterion it leaves unverified/);
+assert.match(guidance, /A caveat that cannot point to such a sentence .* goes in limits/);
+assert.match(guidance, /State each caveat once, in one of the two fields/);
+assert.match(HordeParams.properties.unchecked.description, /quoting or naming the sentence of the claim it leaves unverified/);
