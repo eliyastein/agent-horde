@@ -19,6 +19,7 @@ import { scheduleCollaboration, stopReason } from "./schedule.js";
 import { safeNotify } from "./ui.js";
 import { spawnOne } from "./supervise.js";
 import type { RunLaunch } from "./supervise.js";
+import type { HordeRun } from "./types.js";
 
 /**
  * Blockers and independent checks take precedence over administrative exchanges. A request to
@@ -305,7 +306,15 @@ export function repairBudget(demands: number[], floors: RepairFloors, rounds: nu
   };
 }
 
-type SkipReason = "insufficient-budget" | "insufficient-time" | "run-budget" | "revalidation-reserved";
+type SkipReason = "insufficient-budget" | "insufficient-time" | "run-budget" | "revalidation-reserved" | "stopped-by-user";
+
+/**
+ * A member the user stopped by name stays down through repair. In the round after a budget stop
+ * every member carries the budget stop's label, which is not a stop of that member by the user.
+ */
+function stoppedByUser(run: HordeRun, member: MemberState): boolean {
+  return member.stoppedBy !== undefined && !(run.budgetRepair && member.stoppedBy === stopLabelFor("budget"));
+}
 
 async function recordSkipped(phase: RepairPhase, pending: MemberState[], reason: SkipReason, detail: Record<string, number>): Promise<void> {
   const { run } = phase.launch;
@@ -313,7 +322,9 @@ async function recordSkipped(phase: RepairPhase, pending: MemberState[], reason:
   const members = pending.map((member) => ({ member: member.name, messages: queueFor(phase, member).map((m) => m.id) }))
     .filter((entry) => entry.messages.length);
   if (!members.length) return;
-  run.repairSkipped = [...new Set([...(run.repairSkipped ?? []), ...members.map((entry) => entry.member)])];
+  const names = members.map((entry) => entry.member);
+  if (reason === "stopped-by-user") run.repairStopped = [...new Set([...(run.repairStopped ?? []), ...names])];
+  else run.repairSkipped = [...new Set([...(run.repairSkipped ?? []), ...names])];
   await recordEvent(ctx, "repair-skipped", { payload: { reason, ...detail, members } });
 }
 
@@ -414,10 +425,7 @@ async function repairMember(phase: RepairPhase, member: MemberState, ms: number,
   const { run } = launch;
   const ctx = memberContext(phase, member);
   const queue = queueFor(phase, member);
-  // In the round after a budget stop every member carries the budget stop's label; a member the
-  // user stopped by name before that stays down.
-  const stoppedByUser = member.stoppedBy !== undefined && !(run.budgetRepair && member.stoppedBy === stopLabelFor("budget"));
-  if (!queue.length || stopReason(launch) || stoppedByUser) return;
+  if (!queue.length || stopReason(launch) || stoppedByUser(run, member)) return;
   const prior = { turns: member.turns, toolCalls: member.toolCalls, usage: { ...member.usage }, startedAt: member.startedAt };
   // Snapshot the discovery session before the first repair overwrites it, so a killed repair
   // attempt does not relabel a completed discovery in the report.
@@ -545,7 +553,9 @@ async function fundFromHold(phase: RepairPhase, unserved: MemberState[], units: 
 }
 
 function eligibleMembers(phase: RepairPhase): Array<{ member: MemberState; queue: PeerMessage[] }> {
-  return phase.launch.run.members.map((member) => ({ member, queue: queueFor(phase, member) })).filter((entry) => entry.queue.length)
+  const { run } = phase.launch;
+  return run.members.filter((member) => !stoppedByUser(run, member))
+    .map((member) => ({ member, queue: queueFor(phase, member) })).filter((entry) => entry.queue.length)
     .sort((a, b) => repairPriority(a.queue[0]!) - repairPriority(b.queue[0]!) ||
       (a.member.repairs ?? 0) - (b.member.repairs ?? 0) || a.queue[0]!.createdAt.localeCompare(b.queue[0]!.createdAt));
 }
@@ -598,6 +608,9 @@ async function runRepairRounds(launch: RunLaunch, begin: (budget: RepairBudget) 
   // Close the acknowledgments a validated answer leaves behind before sizing the budget, so they
   // neither fund an attempt nor make their sender eligible for one.
   await closeConfirmedBookkeeping(phase);
+  // Their queued work is neither funded nor attempted; say so once instead of opening a phase
+  // sized for members that cannot run (#253).
+  await recordSkipped(phase, run.members.filter((member) => stoppedByUser(run, member)), "stopped-by-user", {});
   const budget = repairBudget(eligibleMembers(phase).map((entry) => repairDemand(entry.queue)), phase.floors, usd ? configured : rounds);
   if (budget.queued === 0) return;
   const deadline = Date.now() + budget.ms;

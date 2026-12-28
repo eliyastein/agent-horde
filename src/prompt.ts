@@ -40,6 +40,8 @@ export interface RunSummaryInput {
   solvedCommitted?: boolean | undefined;
   /** Members whose queued repair work was skipped for budget. */
   repairSkipped?: string[] | undefined;
+  /** Members whose queued repair work was left because the user stopped them. */
+  repairStopped?: string[] | undefined;
   /** Sessions `--budget` could not fund, as `member (continuation|reset)`. */
   budgetSkipped?: string[] | undefined;
   stagnated?: boolean | undefined;
@@ -647,10 +649,12 @@ export function runEndSentence(run: RunSummaryInput): string {
   const killed = run.members.filter((m) => ["tokens", "turns", "time"].includes(m.repairStopReason ?? ""));
   const skipped = run.repairSkipped ?? [];
   const stalled = run.repairStalled ?? [];
-  if (attempts > 0 || skipped.length > 0) {
+  const stopped = run.repairStopped ?? [];
+  if (attempts > 0 || skipped.length > 0 || stopped.length > 0) {
     const detail = [
       killed.length ? `${killed.length} killed on budget (${killed.map((m) => `${m.name}: ${m.repairStopReason}`).join(", ")})` : "",
       skipped.length ? `${skipped.length} skipped for budget (${skipped.join(", ")})` : "",
+      stopped.length ? `${stopped.length} not attempted after a user stop (${stopped.join(", ")})` : "",
       stalled.length ? `${stalled.length} held after no progress (${stalled.join(", ")})` : "",
     ].filter(Boolean).join(", ");
     parts.push(`Repair: ${attempts} attempt(s)${detail ? `, ${detail}` : ""}.`);
