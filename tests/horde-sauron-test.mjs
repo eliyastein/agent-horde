@@ -157,6 +157,86 @@ if (process.argv.includes("--mode")) {
   assert.match(spawns[3], /Verify delta/);
   assert.match(spawns[3], /--approve/);
   ctx.modelRegistry.complete = complete;
+
+  // An inspection carries the run's record, so one member's limits are not read as run-wide gaps.
+  const { addFinding, findingRevision } = await jiti.import("../src/ledger/findings.ts");
+  const { runCollaborationAction } = await jiti.import("../src/tool/collaboration-actions.ts");
+  const { addIdea } = await jiti.import("../src/ledger/ideas.ts");
+  const { runRecord } = await jiti.import("../src/run/sauron.ts");
+  const file = async (title, concern) => (await addFinding(run.hordeDir, run.id, "member-1", title,
+    { support: "tested", concern, concernDef: concern, concernNew: true })).finding;
+  const settled = await file("Blue rose by four", "blue-delta");
+  const unreviewed = await file("Red is unchanged between both files", "red-delta");
+  await runCollaborationAction({ hordeDir: run.hordeDir, runId: run.id, actor: "member-2", attempt: "a1", requestId: "review-1" }, {
+    action: "review", target: `F${settled.id}`, revision: findingRevision(settled), verdict: "supports", support: "reproduced",
+    checked: "both files", unchecked: "", evidenceText: "read both files", text: "holds",
+  });
+  await addIdea(run.hordeDir, "member-1", "Check the green rows");
+  const record = runRecord(run);
+  assert.deepEqual(record.findings, [
+    `F${settled.id} by member-1, review full: Blue rose by four`,
+    `F${unreviewed.id} by member-1, review unreviewed: Red is unchanged between both files`,
+  ]);
+  assert.match(record.ideas.at(-1), /^#\d+ open: Check the green rows$/);
+  assert.deepEqual(runRecord({ ...run, startIdeaId: 1e6 }).ideas, [], "ideas carried from an earlier run are left out");
+  let sent;
+  ctx.modelRegistry.complete = async (model, input) => { const [data, reminder] = input.messages[0].content.split("\n\n"); assert.match(reminder, /only the JSON array/); sent = JSON.parse(data); return complete(model, input); };
+  const informed = new Sauron({ run, swarm, ctx, state }, backup);
+  informed.observe("member-1", "I did not verify the blue row", false);
+  await informed.inspect();
+  assert.deepEqual({ findings: sent.findings, ideas: sent.ideas }, record);
+  informed.stop();
+  ctx.modelRegistry.complete = complete;
+
+  // The final window asks the worker to record its work before it closes, and drops the queue.
+  const { cleanStopFor, clearCleanStop, readCleanStop, writeCleanStop } = await jiti.import("../src/ledger/run-signals.ts");
+  const { wrapUpText } = await jiti.import("../src/tool/wind-down.ts");
+  const { readEvents } = await jiti.import("../src/ledger/events.ts");
+  const solved = { runId: run.id, members: ["member-1"], at: "then", label: "solved" };
+  for (const before of [solved, undefined]) {
+    if (before) writeCleanStop(run.runDir, before);
+    else clearCleanStop(run.runDir);
+    const closing = new Sauron({ run, swarm, ctx, state }, backup);
+    closing.observe("member-1", "skipped", false);
+    const originalTimeout = globalThis.setTimeout;
+    let ask;
+    globalThis.setTimeout = (fn, ms, ...rest) => {
+      if (ms === 60_000) ask = fn;
+      return originalTimeout(fn, ms, ...rest);
+    };
+    const done = closing.finish();
+    try { await until(() => ask && closing.line.includes("1 intervention")); }
+    finally { globalThis.setTimeout = originalTimeout; }
+    closing.pending.push({ ...proposal, task: "Queued behind the worker" });
+    ask();
+    const stop = cleanStopFor(run.hordeDir, run.id, "sauron");
+    assert.equal(stop.label, "sauron-final");
+    assert.equal(cleanStopFor(run.hordeDir, run.id, "member-1"), undefined, "only the worker is asked");
+    assert.match(wrapUpText(stop.label), /final window is closing.*Unrecorded work is lost/);
+    assert.equal(closing.pending.length, 0);
+    await done;
+    assert.match(closing.line, /1 intervention/, "the queued task never started");
+    assert.deepEqual(readCleanStop(run.runDir), before, "the earlier stop request is put back");
+  }
+  assert.equal(readEvents(run.hordeDir, run.id).filter((e) => e.action === "sauron-wrap-up").length, 2);
+
+  // A reworded repeat of a task already proposed is dropped; a different task is still taken (#244).
+  const repeats = new Sauron({ run, swarm, ctx, state }, backup);
+  const propose = async (task) => {
+    ctx.modelRegistry.complete = async (...args) => {
+      const message = await complete(...args);
+      message.content[0].text = JSON.stringify([{ ...proposal, task }]);
+      return message;
+    };
+    repeats.observe("member-1", "the archive audit was not executed", false);
+    await repeats.inspect();
+    return repeats.pending.length;
+  };
+  assert.equal(await propose("Execute the unexecuted archive audit of the vendor registry to search for expired seller records using the retained captures."), 1);
+  assert.equal(await propose("Execute the archive audit of the vendor registry by reading the two cited leads to search for expired seller records using the retained captures."), 1, "the same task in other words is not queued again");
+  assert.equal(await propose("Compare the two config parsers and report which one rejects duplicate keys."), 2);
+  repeats.stop();
+  ctx.modelRegistry.complete = complete;
   // Exercise Pi's real selector: the remembered choice precedes the session model.
   const { initTheme } = await jiti.import("@earendil-works/pi-coding-agent");
   initTheme("dark");

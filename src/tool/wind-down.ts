@@ -1,5 +1,5 @@
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
-import { cleanStopFor } from "../ledger/run-signals.js";
+import { cleanStopFor, SAURON_FINAL_LABEL } from "../ledger/run-signals.js";
 
 const WIND_DOWN_ENTRY = "horde-wind-down";
 
@@ -8,6 +8,7 @@ const REASONS: Record<string, string> = {
   budget: "the run reached its budget",
   deadline: "the run reached its time limit",
   solved: "a validated answer exists and the run is closing",
+  [SAURON_FINAL_LABEL]: "the regular members have finished and the watcher's final window is closing",
   "repair-cap": "your repair attempt is about to reach its budget",
 };
 

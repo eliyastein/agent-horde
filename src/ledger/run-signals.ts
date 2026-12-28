@@ -18,6 +18,9 @@ interface CleanStopRequest {
 /** The label of the stop a repair attempt gets when it reaches its allowance. */
 export const REPAIR_CAP_LABEL = "repair-cap";
 
+/** The label of the stop the watcher's worker gets shortly before its final window closes. */
+export const SAURON_FINAL_LABEL = "sauron-final";
+
 function cleanStopPath(runDir: string): string {
   return path.join(runDir, ".stop-clean");
 }
