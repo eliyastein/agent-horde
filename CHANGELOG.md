@@ -6,6 +6,10 @@ Notable changes to agent-horde. The format follows Keep a Changelog; versions fo
 
 ### Fixed
 
+- The dashboard's Findings page shows when the watcher's latest board post was made (#253). The
+  post carried no time, so a coordination note from minutes earlier read as current status. The
+  heading now ends with the post's clock time, and a leading `sauron:` in the post is dropped
+  because the heading already names the author.
 - `drop` of an idea that is already done or ruled out is refused (#253). It was applied: the idea
   went back to the pool as open and its result note was discarded, so a member that closed an
   idea and then dropped it "to re-claim" left the report showing work that produced nothing. The

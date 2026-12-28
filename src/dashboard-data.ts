@@ -992,7 +992,8 @@ interface FindingClusterVm {
 }
 
 export interface FindingsVm {
-  watcherPost?: string;
+  /** The watcher worker's newest board post of the run, with the clock time it was posted. */
+  watcherPost?: { time: string; text: string };
   run: RunFilter;
   view: "list" | "clusters";
   findings: FindingEntry[];
@@ -1032,7 +1033,7 @@ export function loadFindings(
   const watcherPost = run !== "all" && fs.existsSync(path.join(paths.runs, run, "sauron.log"))
     ? listBoard(ledgers).reverse().find((entry) => entry.runId === run && entry.author === "sauron")
     : undefined;
-  return { run, view, findings, clusters, open, reviewStates, ...(watcherPost ? { watcherPost: watcherPost.text } : {}) };
+  return { run, view, findings, clusters, open, reviewStates, ...(watcherPost ? { watcherPost: { time: watcherPost.time, text: watcherPost.text.replace(/^sauron:\s*/i, "") } } : {}) };
 }
 
 const CLAIM_STATE_ORDER: ClaimState[] = ["open", "confirmed", "contested", "unverified", "retracted", "superseded"];
