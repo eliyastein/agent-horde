@@ -64,6 +64,9 @@ Notable changes to agent-horde. The format follows Keep a Changelog; versions fo
 - The `--sauron` watcher sees what the run has recorded (#244). Each inspection now includes the
   run's findings with their review state and its ideas, so a member saying it did not verify a
   finding is no longer read as a gap when another member has reviewed it in full.
+- The `--sauron` watcher drops a proposal that restates a task it already proposed (#244). Only
+  an identical task text was caught, so the watcher model reworded a task its worker had just
+  claimed and it was queued a second time; the second worker found the work done.
 - The `--sauron` worker is asked to record its work 60 seconds before its final window closes
   (#244): it gets the wrap-up message, tools other than `horde` are refused, and queued tasks are
   cancelled. Before, it was killed at the end of the window with nothing filed.

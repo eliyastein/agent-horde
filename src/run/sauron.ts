@@ -8,6 +8,7 @@ import { collaborationState } from "../ledger/collaboration.js";
 import { writeFileAtomic } from "../ledger/files.js";
 import { findingReviewState, listFindingsForRun } from "../ledger/findings.js";
 import { listIdeas } from "../ledger/ideas.js";
+import { bestTextMatch } from "../ledger/text-match.js";
 import { clearCleanStop, readCleanStop, SAURON_FINAL_LABEL, writeCleanStop } from "../ledger/run-signals.js";
 import { applyEvent, newMemberState, resetMemberState, spawnMember } from "../member.js";
 import { checkBudget } from "./budget.js";
@@ -174,7 +175,10 @@ export class Sauron {
           if (this.#controller.signal.aborted) return;
           const key = p.task.trim().toLowerCase();
           const prior = grouped.get(p.source);
-          if (this.seen.has(key) || (!prior && this.pending.length + grouped.size >= 12)) continue;
+          // The model rewords a task it was already given back as "still incomplete" while a worker
+          // is on it, so an exact match is not enough to catch the repeat (#244).
+          if (this.seen.has(key) || bestTextMatch([...this.seen], key)) continue;
+          if (!prior && this.pending.length + grouped.size >= 12) continue;
           this.seen.add(key);
           if (this.seen.size > 200) this.seen.delete(this.seen.values().next().value!);
           if (prior) prior.task += "\n" + p.task;

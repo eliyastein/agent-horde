@@ -220,6 +220,23 @@ if (process.argv.includes("--mode")) {
   }
   assert.equal(readEvents(run.hordeDir, run.id).filter((e) => e.action === "sauron-wrap-up").length, 2);
 
+  // A reworded repeat of a task already proposed is dropped; a different task is still taken (#244).
+  const repeats = new Sauron({ run, swarm, ctx, state }, backup);
+  const propose = async (task) => {
+    ctx.modelRegistry.complete = async (...args) => {
+      const message = await complete(...args);
+      message.content[0].text = JSON.stringify([{ ...proposal, task }]);
+      return message;
+    };
+    repeats.observe("member-1", "the archive audit was not executed", false);
+    await repeats.inspect();
+    return repeats.pending.length;
+  };
+  assert.equal(await propose("Execute the unexecuted archive audit of the vendor registry to search for expired seller records using the retained captures."), 1);
+  assert.equal(await propose("Execute the archive audit of the vendor registry by reading the two cited leads to search for expired seller records using the retained captures."), 1, "the same task in other words is not queued again");
+  assert.equal(await propose("Compare the two config parsers and report which one rejects duplicate keys."), 2);
+  repeats.stop();
+  ctx.modelRegistry.complete = complete;
   // Exercise Pi's real selector: the remembered choice precedes the session model.
   const { initTheme } = await jiti.import("@earendil-works/pi-coding-agent");
   initTheme("dark");
