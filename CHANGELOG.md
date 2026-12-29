@@ -12,6 +12,11 @@ Notable changes to agent-horde. The format follows Keep a Changelog; versions fo
   it has, and ended when the grace period is over; `sauron-wrap-up` records the grace period.
   `stop-hard` and a budget stop still end it at once.
 
+- After a compaction a member is shown only its blocking threads in full again (#232). The other
+  open threads it had already been shown are named by id in one line that points to `horde inbox`,
+  and that line writes no delivery receipt. A compaction used to insert every open thread in full
+  again, which with a low `--context-cap` repeated the same threads many times over.
+
 ### Fixed
 
 - Reviews still record corrections and refutations during a user-requested clean stop (#253).
