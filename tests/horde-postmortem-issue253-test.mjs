@@ -64,4 +64,28 @@ await assert.rejects(act("member-2", { action: "drop", id: dead }), new RegExp(`
 const stillOpen = await claimNew("member-2", "trace the reply listener's fallback branch");
 assert.match((await act("member-2", { action: "drop", id: stillOpen, text: "out of time" })).text, /Dropped|dropped/, "an open claim still drops");
 
+const { findingRevision, listFindingsForRun } = await jiti.import("../src/ledger/findings.ts");
+const { writeCleanStop } = await jiti.import("../src/ledger/run-signals.ts");
+const { runCollaborationAction } = await jiti.import("../src/tool/collaboration-actions.ts");
+const target = listFindingsForRun(hordeDir, runId).find((entry) => entry.id === filed.id);
+const review = async () => JSON.parse((await runCollaborationAction({
+  hordeDir, runId, actor: "member-3", attempt: "a1", requestId: `review-${++call}`,
+}, {
+  action: "review", target: `F${target.id}`, revision: findingRevision(target),
+  verdict: "supports", support: "tested", checked: "the locator", unchecked: "", evidenceText: "checked source",
+  text: "The result holds with one correction.", correction: "Use the current line number.",
+})).text);
+
+const stop = (members) => writeCleanStop(path.join(hordeDir, "runs", runId), {
+  runId, members, at: new Date().toISOString(), label: "stop-clean",
+});
+stop(["member-1"]);
+const stopped = await review();
+assert.equal(stopped.review.correction, "Use the current line number.");
+assert.equal(stopped.message, undefined);
+assert.match(stopped.note, /member-1 is wrapping up after stop-clean/);
+
+stop(["member-2"]);
+assert.equal((await review()).message.to, "member-1");
+
 console.log(`PASS: issue 253 finding idea hint and drop of a closed idea (${cwd})`);

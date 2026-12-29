@@ -5,6 +5,7 @@ import { listFindingsForRun } from "../ledger/findings.js";
 import { requireParam, requireText } from "../ledger/files.js";
 import { artifactSuccessor, collaborationState, declaresOutOfClaim, hasUncheckedScope, openMessages, projectCollaboration } from "../ledger/collaboration.js";
 import type { ArtifactRecord, CollaborationState, PeerMessage } from "../ledger/collaboration.js";
+import { cleanStopFor } from "../ledger/run-signals.js";
 import { readEvents, transactEvent } from "../ledger/events.js";
 import type { EventContext, EventDraft } from "../ledger/events.js";
 import { currentTarget, targetInfo, retainArtifact, hashText } from "./collaboration-target.js";
@@ -336,13 +337,18 @@ function recordReview(c: CollaborationCommand): EventDraft {
   const outOfClaim = hasUncheckedScope(p.unchecked) && declaresOutOfClaim(p.unchecked)
     ? `V${seq}: your unchecked text says it lies outside the claim or criteria. unchecked is for gaps inside the stated claim and grades this review as limited coverage; disclosures outside it belong in limits, which the acceptance records without limiting the review. If that is what you meant, record the review again with it in limits and unchecked empty or "none" (your latest review of the revision is the one that counts).`
     : undefined;
-  const notes = [outOfClaim, correction ? citedFindingsNote(c, target, info.owner) : undefined].filter(Boolean);
+  const stop = objection ? cleanStopFor(ctx.hordeDir, ctx.runId, info.owner) : undefined;
+  const ownerStopping = stop?.label === "stop-clean";
+  const correctionNote = ownerStopping
+    ? `V${seq}: ${info.owner} is wrapping up after stop-clean, so no blocking request was opened.`
+    : correction ? citedFindingsNote(c, target, info.owner) : undefined;
+  const notes = [outOfClaim, correctionNote].filter(Boolean);
   const receiptNote = notes.length ? { note: notes.join("\n") } : {};
   return { payload: { ...(evidenceRecord ? { evidenceRecord } : {}), ...receiptNote, review: { id: `V${seq}`, actor: ctx.actor, target, revision: info.revision,
     verdict: p.verdict, support: p.support, checked, unchecked: p.unchecked, ...(limits ? { limits } : {}),
     ...(correction ? { correction } : {}), text, evidence: refs },
     ...completeAssignedReview(c, target, `V${seq}`, text, refs),
-    ...(objection ? automaticChallenge(c, target, info, objection, refs) : {}) }, parents: refs.filter((id) => id !== evidenceRecord?.id) };
+    ...(objection && !ownerStopping ? automaticChallenge(c, target, info, objection, refs) : {}) }, parents: refs.filter((id) => id !== evidenceRecord?.id) };
 }
 
 /**

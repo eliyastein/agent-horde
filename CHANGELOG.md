@@ -6,6 +6,10 @@ Notable changes to agent-horde. The format follows Keep a Changelog; versions fo
 
 ### Fixed
 
+- Reviews still record corrections and refutations during a user-requested clean stop (#253).
+  If the owner is already wrapping up, the review receipt explains why no blocking request was
+  opened.
+
 - A `tell sauron` task that is cancelled before it starts is reported (#253). A task that waited
   behind a busy worker was dropped at a stop or at the final wrap-up with the watcher's own
   proposals, and nothing said so. A warning now names the cancelled tasks, the Sauron section of
