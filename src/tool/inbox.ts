@@ -37,9 +37,14 @@ export function inboxFor(ctx: EventContext): PeerMessage[] {
   return inboxFrom(collaborationState(ctx.hordeDir, ctx.runId), ctx.actor);
 }
 
-function deliveryKey(epoch: string, message: PeerMessage): string {
+/** What a delivery shows of a message: its request, or one revision of its response. */
+function shownPart(message: PeerMessage): string {
   const response = createHash("sha256").update(`${message.responseRevision}:${message.response}`).digest("hex");
-  return `${epoch}:${message.state === "responded" ? `response:${response}` : "request"}`;
+  return message.state === "responded" ? `response:${response}` : "request";
+}
+
+function deliveryKey(epoch: string, message: PeerMessage): string {
+  return `${epoch}:${shownPart(message)}`;
 }
 
 function peerEntry(messages: PeerMessage[], epoch: string): InboxEntry {
@@ -53,6 +58,19 @@ function peerEntry(messages: PeerMessage[], epoch: string): InboxEntry {
       envelopePreamble(nonce) + "\n" +
       messages.map((m) => `${m.id} ${m.kind} ${m.sender} -> ${m.to} ${m.target}@${m.revision} [${m.state}${m.blocking ? ", blocking" : ""}]: ${frameData(m.text.slice(0, 700), nonce)}${m.response ? `\nResponse: ${frameData(m.response.slice(0, 250), nonce)}` : ""}`).join("\n\n"),
     details: { deliveries: messages.map((m) => ({ id: m.id, key: deliveryKey(epoch, m) })) },
+  };
+}
+
+/**
+ * Non-blocking threads this session was already shown in full, named again after a compaction
+ * dropped them from its context. It writes no delivery receipt: nothing new was delivered (#232).
+ */
+function reminderEntry(messages: PeerMessage[]): InboxEntry {
+  return {
+    type: "custom_message", customType: PEER_ENTRY, display: true,
+    content: `Still open after your context was compacted, shown to you in full before and not repeated: ${messages.map((m) => m.id).join(", ")}. ` +
+      "None is blocking. Read them with horde inbox, then respond or resolve.",
+    details: { deliveries: [] },
   };
 }
 
@@ -72,6 +90,11 @@ export function registerInbox(pi: ExtensionAPI, ctx: EventContext): void {
   let epoch = ctx.attempt ?? randomUUID();
   const staged = new Set<string>();
   const receipted = new Set<string>();
+  // Threads put into this session's context in full, kept across compactions, and the ones a
+  // reminder has named since the last compaction.
+  const shown = new Set<string>();
+  const reminded = new Set<string>();
+  const shownKey = (m: PeerMessage) => `${m.id}:${shownPart(m)}`;
   let continuations = 0;
   const limit = Math.max(0, Number(process.env.PI_HORDE_INBOX_TURNS ?? 12));
   const boundary = (event: { outcome: string; context: { canContinue: boolean }; toolResults?: unknown[] }) => {
@@ -85,13 +108,20 @@ export function registerInbox(pi: ExtensionAPI, ctx: EventContext): void {
     // The user's instructions are few and deliberate, so they do not count against the turn limit.
     const told = state.operatorMessages.filter((m) => m.to.includes(ctx.actor) && !m.deliveries[`${ctx.actor}:${epoch}`] && !staged.has(m.id));
     if (told.length) entries.push(operatorEntry(told, epoch));
-    const messages = extraTurn && continuations >= limit ? [] : inboxFrom(state, ctx.actor)
-      .filter((m) => m.state !== "acknowledged" && !m.deliveries[deliveryKey(epoch, m)] && !staged.has(m.id)).slice(0, 4);
-    if (messages.length) {
+    const undelivered = extraTurn && continuations >= limit ? [] : inboxFrom(state, ctx.actor)
+      .filter((m) => m.state !== "acknowledged" && !m.deliveries[deliveryKey(epoch, m)] && !staged.has(m.id));
+    // After a compaction only blocking threads are repeated in full; the rest are named by id.
+    const repeat = (m: PeerMessage) => !m.blocking && shown.has(shownKey(m));
+    const messages = undelivered.filter((m) => !repeat(m)).slice(0, 4);
+    const reminders = undelivered.filter((m) => repeat(m) && !reminded.has(shownKey(m)));
+    if (messages.length || reminders.length) {
       if (extraTurn) continuations++;
-      entries.push(peerEntry(messages, epoch));
+      if (messages.length) entries.push(peerEntry(messages, epoch));
+      if (reminders.length) entries.push(reminderEntry(reminders));
     }
     if (!entries.length) return;
+    for (const m of messages) shown.add(shownKey(m));
+    for (const m of reminders) reminded.add(shownKey(m));
     for (const entry of entries) for (const delivery of entry.details.deliveries) staged.add(delivery.id);
     return { continue: true, entries };
   };
@@ -112,7 +142,7 @@ export function registerInbox(pi: ExtensionAPI, ctx: EventContext): void {
   };
   pi.on("turn_end", boundary);
   pi.on("agent_before_settle", boundary);
-  pi.on("session_compact", () => { epoch = randomUUID(); staged.clear(); });
+  pi.on("session_compact", () => { epoch = randomUUID(); staged.clear(); reminded.clear(); });
   // A resumed session's branch still holds the entries its earlier attempt receipted. The ledger
   // knows those, so only an insertion it has no record of is written (#232).
   const recorded = (state: CollaborationState, customType: string, delivery: Delivery): boolean =>

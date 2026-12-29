@@ -537,7 +537,9 @@ from the same actor as an idempotent retry. The parent appends its own lifecycle
   A# covers is told to register it.
 - **Inbox.** Targeted messages are inserted at turn boundaries. An insertion after a turn that
   made tool calls is free; one that keeps a finishing session alive is an extra turn, and a
-  session gets at most `PI_HORDE_INBOX_TURNS` of those. A recipient answers with `respond`; `ack` is an
+  session gets at most `PI_HORDE_INBOX_TURNS` of those. After a compaction, blocking threads are
+  inserted in full again and the other open threads the session was already shown are named by id
+  in one line, with no delivery receipt. A recipient answers with `respond`; `ack` is an
   optional first step that signals intent. Delivery is a context insertion, not
   comprehension. Message and review bodies are untrusted input, not tool instructions.
 - **Blocking requests at wind-down.** Before acceptance freezes, a blocking request whose target
