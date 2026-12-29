@@ -94,6 +94,46 @@ try {
   const two = resumed.get("turn_end")(working);
   await resumed.get("turn_start")({}, branchOf([one, two]));
   assert.equal(receipts() - before, written + ids(two).length, "its own insertions are receipted");
+
+  // After a compaction only blocking threads are repeated in full. The threads this session was
+  // already shown are named by id in one entry, which writes no delivery receipt.
+  const blocker = JSON.parse((await runCollaborationAction(ctx("member-2"), {
+    action: "message", target: `F${f.id}`, to: "member-1", kind: "blocker", text: "the locator is wrong",
+  })).text).message;
+  const compacting = hooks("compacting");
+  const insertions = [];
+  for (let next = compacting.get("turn_end")(working); next; next = compacting.get("turn_end")(working)) {
+    insertions.push(next);
+    await compacting.get("turn_start")({}, branchOf(insertions));
+  }
+  const delivered = insertions.flatMap(ids);
+  const questions = delivered.filter((id) => id.startsWith("Q") && id !== blocker.id);
+  assert.ok(delivered.includes(blocker.id) && questions.length > 4, "the session was shown every open thread");
+  const inboxReceipts = () => readEvents(hordeDir, runId).filter((e) => e.action === "inbox-delivered").length;
+  const peerEntries = (insertion) => insertion.entries.filter((e) => e.customType === "horde-inbox");
+  const beforeCompaction = inboxReceipts();
+
+  compacting.get("session_compact")();
+  const again = compacting.get("turn_end")(working);
+  const [full, reminder, ...rest] = peerEntries(again);
+  assert.deepEqual(rest, [], "one full entry and one reminder");
+  assert.deepEqual(full.details.deliveries.map((d) => d.id), [blocker.id], "only the blocking thread is delivered again");
+  assert.match(full.content, /the locator is wrong/, "the blocking thread is repeated in full");
+  assert.doesNotMatch(reminder.content, /question \d/, "a reminder carries no thread text");
+  assert.deepEqual(reminder.content.match(/Q\d+/g), questions, "the reminder names every other open thread once");
+  await compacting.get("turn_start")({}, branchOf([again]));
+  assert.equal(inboxReceipts() - beforeCompaction, 1, "the reminder writes no delivery receipt");
+  assert.equal(compacting.get("turn_end")(working), undefined, "the reminder is given once per compaction");
+
+  // A thread that arrives after the compaction is new to the session and is delivered in full.
+  const fresh = (await send()).message;
+  assert.deepEqual(ids(compacting.get("turn_end")(working)), [fresh.id]);
+
+  // A finishing session's reminder is an extra turn like any other insertion.
+  compacting.get("session_compact")();
+  const settling = compacting.get("agent_before_settle")(base);
+  assert.equal(settling.continue, true, "open threads still keep a compacted session from settling");
+  assert.ok(peerEntries(settling).at(-1).content.includes(fresh.id), "the next compaction names the newer thread too");
 } finally {
   delete process.env.PI_HORDE_INBOX_TURNS;
 }
