@@ -104,6 +104,8 @@ export class Sauron {
   private retryAt = 0;
   private interventions = 0;
   private final = false;
+  /** A clean stop reached the watcher while its worker was running; the worker is wrapping up. */
+  private stopping = false;
   paused = false;
 
   constructor(launch: RunLaunch, model: Model<Api>) {
@@ -116,6 +118,7 @@ export class Sauron {
   private status(): string {
     if (this.#controller.signal.aborted) return "ended";
     if (this.paused) return "paused";
+    if (this.stopping) return "wrapping up";
     if (this.working) return this.member.status === "failed" ? "retrying task" : "working";
     if (this.scanning) return "inspecting";
     if (this.final) return "finishing";
@@ -137,7 +140,7 @@ export class Sauron {
   }
 
   observe(source: string, text: string, refused: boolean): void {
-    if (this.#controller.signal.aborted || (!refused && !text.trim())) return;
+    if (this.#controller.signal.aborted || this.stopping || (!refused && !text.trim())) return;
     const excerpt = text.length <= 1200 ? text : text.slice(0, 600) + " ... " + text.slice(-590);
     this.enqueue({ source, text: oneLine(excerpt, 1200), refused });
   }
@@ -152,7 +155,7 @@ export class Sauron {
 
   inspect(): Promise<void> {
     if (this.scanning) return this.scanning;
-    if (!this.activity.length || this.#controller.signal.aborted) return Promise.resolve();
+    if (!this.activity.length || this.#controller.signal.aborted || this.stopping) return Promise.resolve();
     const batch = this.activity.splice(0);
     const { run, ctx } = this.#launch;
     const signal = AbortSignal.any([this.#controller.signal, AbortSignal.timeout(45_000)]);
@@ -210,7 +213,7 @@ export class Sauron {
    * task was not taken, or undefined once it is recorded and queued.
    */
   async assign(task: string): Promise<string | undefined> {
-    if (this.#controller.signal.aborted || this.final) return "the watcher has ended";
+    if (this.#controller.signal.aborted || this.final || this.stopping) return "the watcher has ended";
     if (this.pending.length >= PENDING_LIMIT) return `the watcher already has ${this.pending.length} tasks queued`;
     const item = { source: OPERATOR_SOURCE, reason: "handed over by the user with tell sauron", task: task.trim() };
     await recordLifecycle(this.#launch.run, "sauron-proposal", { ...item });
@@ -276,7 +279,7 @@ export class Sauron {
       });
       const { status, endCause, toolCalls, error } = this.member;
       await recordLifecycle(run, "sauron-exit", { status, cause: endCause, retry });
-      if (status !== "failed" || signal.aborted) return;
+      if (status !== "failed" || signal.aborted || this.stopping) return;
       // Never replay a task after a tool call, even if the connection then failed.
       if (toolCalls || endCause === "refused" || !/connect|fetch failed|network|timeout|ECONN|ENETUNREACH/i.test(error ?? "")) {
         safeNotify(run, "Sauron task failed; see sauron.log", "warning");
@@ -310,6 +313,35 @@ export class Sauron {
   }
 
   /**
+   * A clean stop of the run. A running worker gets the wrap-up the members get and `graceMs` to
+   * record its work before the watcher ends; with no worker running the watcher ends at once (#244).
+   */
+  stopClean(graceMs: number, by: string): void {
+    if (this.#controller.signal.aborted || this.stopping) return;
+    if (!this.working) {
+      this.stop();
+      return;
+    }
+    this.stopping = true;
+    clearInterval(this.timer);
+    this.cancelPending();
+    const { run } = this.#launch;
+    // A stop that names members leaves the worker out; an empty list already covers everyone.
+    const request = readCleanStop(run.runDir);
+    if (request?.runId === run.id && request.members.length && !request.members.includes(this.member.name)) {
+      writeCleanStop(run.runDir, { ...request, members: [...request.members, this.member.name] });
+    }
+    void recordLifecycle(run, "sauron-wrap-up", { graceMs, by });
+    const deadline = setTimeout(() => this.stop(), graceMs);
+    deadline.unref();
+    void this.working.finally(() => {
+      clearTimeout(deadline);
+      this.stop();
+    });
+    refreshRun(run);
+  }
+
+  /**
    * Ask the running worker to record its work. Returns the undo: every member is down by now, but
    * the repair phase that follows reads the same stop request.
    */
@@ -328,6 +360,12 @@ export class Sauron {
 
   async finish(): Promise<void> {
     clearInterval(this.timer);
+    if (this.stopping) {
+      // The clean stop's own deadline bounds the worker.
+      await this.working;
+      this.stop();
+      return;
+    }
     if (!this.#controller.signal.aborted) {
       this.final = true;
       await this.scanning;

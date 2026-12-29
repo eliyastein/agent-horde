@@ -16,7 +16,7 @@ if (process.argv.includes("--mode")) {
   console.log(JSON.stringify({ type: "message_end", message: {
     role: "assistant", content: [{ type: "text", text }], stopReason: "stop", usage,
   } }));
-  await delay(100);
+  await delay(Number(process.env.SAURON_TEST_MEMBER_MS ?? 100));
 } else {
   process.env.PI_HORDE_DELIVERABLE = "off";
   process.env.PI_HORDE_POSTMORTEM = "off";
@@ -221,6 +221,58 @@ if (process.argv.includes("--mode")) {
     assert.deepEqual(readCleanStop(run.runDir), before, "the earlier stop request is put back");
   }
   assert.equal(readEvents(run.hordeDir, run.id).filter((e) => e.action === "sauron-wrap-up").length, 2);
+
+  // A clean stop gives a running worker the members' wrap-up inside the grace period (#244).
+  const wrapUps = () => readEvents(run.hordeDir, run.id).filter((e) => e.action === "sauron-wrap-up");
+  const idle = new Sauron({ run, swarm, ctx, state }, backup);
+  idle.stopClean(5_000, "stopped by user");
+  assert.match(idle.line, /^sauron ended/, "with no worker running the watcher ends at once");
+  assert.equal(wrapUps().length, 2, "and no wrap-up is recorded");
+
+  writeCleanStop(run.runDir, { runId: run.id, members: ["member-1"], at: "now", label: "stop-clean" });
+  const busy = new Sauron({ run, swarm, ctx, state }, backup);
+  assert.equal(await busy.assign("Compare the two files once more"), undefined);
+  busy.pending.push({ ...proposal, task: "Queued behind the worker" });
+  busy.stopClean(5_000, "stopped by user");
+  assert.match(busy.line, /^sauron wrapping up/, "the worker is left running");
+  assert.equal(busy.pending.length, 0, "the queue is cancelled");
+  assert.equal(cleanStopFor(run.hordeDir, run.id, "sauron")?.label, "stop-clean", "the stop request now names the worker");
+  assert.ok(cleanStopFor(run.hordeDir, run.id, "member-1"), "and still names the members it had");
+  assert.equal(await busy.assign("too late"), "the watcher has ended");
+  busy.observe("member-1", "ignored after the stop", false);
+  await busy.finish();
+  assert.match(busy.line, /^sauron ended \| 1 intervention/, "no final inspection starts new work");
+  assert.match(busy.results.at(-1), /Result: Recorded results$/, "the worker finished by itself");
+  const recorded = wrapUps().at(-1).payload;
+  assert.deepEqual({ graceMs: recorded.graceMs, by: recorded.by }, { graceMs: 5_000, by: "stopped by user" });
+
+  // The grace period bounds the worker.
+  const slow = new Sauron({ run, swarm, ctx, state }, backup);
+  assert.equal(await slow.assign("Compare the two files a third time"), undefined);
+  slow.stopClean(1, "stopped by user");
+  await slow.finish();
+  assert.doesNotMatch(slow.results.at(-1), /Recorded results/, "a worker still running at the deadline is ended");
+  assert.match(slow.line, /^sauron ended/);
+  clearCleanStop(run.runDir);
+
+  // The stop commands reach the watcher: stop-clean with its grace period, stop-hard at once.
+  process.env.SAURON_TEST_MEMBER_MS = "20000";
+  try {
+    await invoke("--sauron 1 a slow comparison");
+    const live = state.active.runs[0];
+    await until(() => live.procs.size > 0);
+    const calls = [];
+    const { stopClean, stop } = live.sauron;
+    live.sauron.stopClean = (...args) => { calls.push(["stopClean", ...args]); stopClean.apply(live.sauron, args); };
+    live.sauron.stop = () => { calls.push(["stop"]); stop.call(live.sauron); };
+    await invoke("stop-clean --grace 7");
+    assert.deepEqual(calls[0], ["stopClean", 7000, "stopped by user"]);
+    await invoke("stop-hard");
+    assert.deepEqual(calls.at(-1), ["stop"]);
+    await until(() => live.finalized);
+  } finally {
+    delete process.env.SAURON_TEST_MEMBER_MS;
+  }
 
   // A reworded repeat of a task already proposed is dropped; a different task is still taken (#244).
   const repeats = new Sauron({ run, swarm, ctx, state }, backup);

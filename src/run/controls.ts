@@ -130,12 +130,16 @@ function liveProc(run: HordeRun, name: string): ChildProcess | undefined {
  * to carry on: it names every member, or the members it does not name are already down for good.
  * A stop of some members leaves the budget, resets, continuations and `tell` working for the rest.
  */
-function markStopped(run: HordeRun, members: MemberState[], all: boolean, label: string): void {
+function markStopped(run: HordeRun, members: MemberState[], all: boolean, label: string, graceMs?: number): void {
   run.budgetRepair = false;
   for (const member of members) member.stoppedBy ??= label;
   const nobodyLeft = run.members.every((m) => m.stoppedBy !== undefined || run.settled?.has(m.name) === true);
   if (!all && !nobodyLeft) return;
-  if (label !== stopLabelFor("solved")) run.sauron?.stop();
+  // A clean stop passes its grace period, and the watcher's worker wraps up inside it (#244).
+  if (label !== stopLabelFor("solved")) {
+    if (graceMs === undefined) run.sauron?.stop();
+    else run.sauron?.stopClean(graceMs, label);
+  }
   run.stopped = true;
   run.userStop = true;
   run.stopLabel = label;
@@ -435,7 +439,7 @@ export async function requestCleanStop(
   writeStopSentinel(run, all && !(run.sauron && label === "solved"), requested, label);
   await recordLifecycle(run, "stop-clean", { label, members: requested, all, graceMs: grace });
 
-  markStopped(run, members, all, stopLabelFor(label));
+  markStopped(run, members, all, stopLabelFor(label), grace);
   if (options.postmortem === true) run.postmortemFlag = true;
   run.cleanStopNames = all
     ? run.members.map((m) => m.name)

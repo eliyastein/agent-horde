@@ -6,6 +6,12 @@ Notable changes to agent-horde. The format follows Keep a Changelog; versions fo
 
 ### Changed
 
+- A `stop-clean` gives the Sauron watcher's running worker the wrap-up the members get (#244). The
+  worker was killed in the same second as the stop request, so work it had not filed was lost and
+  its idea went back to the pool. It is now refused tools other than `horde`, told to record what
+  it has, and ended when the grace period is over; `sauron-wrap-up` records the grace period.
+  `stop-hard` and a budget stop still end it at once.
+
 - After a compaction a member is shown only its blocking threads in full again (#232). The other
   open threads it had already been shown are named by id in one line that points to `horde inbox`,
   and that line writes no delivery receipt. A compaction used to insert every open thread in full
