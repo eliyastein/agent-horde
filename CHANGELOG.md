@@ -4,6 +4,14 @@ Notable changes to agent-horde. The format follows Keep a Changelog; versions fo
 
 ## [Unreleased]
 
+### Changed
+
+- A `stop-clean` gives the Sauron watcher's running worker the wrap-up the members get (#244). The
+  worker was killed in the same second as the stop request, so work it had not filed was lost and
+  its idea went back to the pool. It is now refused tools other than `horde`, told to record what
+  it has, and ended when the grace period is over; `sauron-wrap-up` records the grace period.
+  `stop-hard` and a budget stop still end it at once.
+
 ### Fixed
 
 - Reviews still record corrections and refutations during a user-requested clean stop (#253).

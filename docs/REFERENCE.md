@@ -278,7 +278,10 @@ is told to claim a matching open idea of the run or add one, file results as fin
 SOLVED decisions to the members. A worker that fails on a connection error before its first tool
 call is retried; any other failure is reported and not replayed. Inspections and workers count
 against `--budget` and the deadline, `pause` and `resume` with no target hold and release the
-watcher with the members, and a stop of the whole run cancels the queue and ends the worker at
+watcher with the members, and a stop of the whole run cancels the queue. A `stop-clean` or a
+deadline stop then gives a running worker the members' wrap-up: `sauron-wrap-up` is recorded with
+the grace period, the worker is refused tools other than `horde` and told to record what it has,
+and it is ended when the grace period is over. `stop-hard` and a budget stop end the worker at
 once. A stop of some members leaves the watcher running.
 
 When the last member exits, the watcher makes one more inspection and the run waits for its work
