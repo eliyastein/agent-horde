@@ -248,6 +248,8 @@ starts it at once when idle and otherwise after the tasks ahead of it; no inspec
 The worker runs it like the watcher's own follow-up tasks (member tools, ledger identity
 `sauron`, the run's budget and deadline, cancelled by a stop) and is told the task comes from
 you. Its summary appears in the Sauron section of REPORT.md and SUMMARY.md as "From operator".
+A task still waiting when a stop or the final wrap-up cancels the queue never runs: a warning
+names it and the same section lists it as "From operator (not started)".
 In a swarm, name the horde: `tell h2:sauron <task>`. Nothing is sent or recorded when the run has
 no watcher, is stopping or finalizing, the watcher has ended, twelve tasks are already queued, or
 the text is over 4000 characters.
@@ -286,7 +288,7 @@ tools other than `horde`, so it records what it has. At two minutes it is stoppe
 
 `events.jsonl` records `sauron-proposal` (source, reason, task), `sauron-start` (`automatic` is
 false for a `tell sauron` task), `sauron-exit` (status, cause, retry), `sauron-cancelled` (how
-many queued tasks were dropped) and `sauron-wrap-up`. The widget, `status`, the dashboard
+many queued tasks were dropped, and how many of them were `tell sauron` tasks) and `sauron-wrap-up`. The widget, `status`, the dashboard
 overview, SUMMARY.md and REPORT.md show the watcher's state, queue, intervention count and usage,
 and both reports list each worker's task and closing summary. A worker summary is not reviewed
 evidence: only what it filed in the ledgers is.

@@ -110,6 +110,12 @@ if (process.argv.includes("--mode")) {
   assert.equal(events("sauron-proposal").length, 13);
   watcher.stop();
   assert.equal(watcher.pending.length, 0, "a stop cancels the queued tasks");
+  // The user is told which of their tasks never ran, and the reports list them (#253).
+  assert.match(notes.at(-1), /^Sauron cancelled 12 tell sauron tasks that had not started: task 1; task 2; /);
+  const cancelled = watcher.results.filter((line) => line.includes("(not started)"));
+  assert.equal(cancelled.length, 12);
+  assert.equal(cancelled[0], "- From operator (not started): task 1\n  Result: cancelled while it waited for the worker");
+  assert.equal(events("sauron-cancelled").at(-1).payload.operator, 12);
   await watcher.finish();
   console.log(`PASS: tell sauron (${cwd})`);
 }

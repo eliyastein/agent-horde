@@ -6,6 +6,11 @@ Notable changes to agent-horde. The format follows Keep a Changelog; versions fo
 
 ### Fixed
 
+- A `tell sauron` task that is cancelled before it starts is reported (#253). A task that waited
+  behind a busy worker was dropped at a stop or at the final wrap-up with the watcher's own
+  proposals, and nothing said so. A warning now names the cancelled tasks, the Sauron section of
+  SUMMARY.md and REPORT.md lists each as "From operator (not started)", and `sauron-cancelled`
+  records how many of the cancelled tasks came from the user (`operator`).
 - The dashboard's Findings page shows when the watcher's latest board post was made (#253). The
   post carried no time, so a coordination note from minutes earlier read as current status. The
   heading now ends with the post's clock time, and a leading `sauron:` in the post is dropped
