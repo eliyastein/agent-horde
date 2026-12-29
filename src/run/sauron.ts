@@ -289,7 +289,17 @@ export class Sauron {
 
   private cancelPending(): void {
     if (!this.pending.length) return;
-    void recordLifecycle(this.#launch.run, "sauron-cancelled", { pending: this.pending.length });
+    const { run } = this.#launch;
+    // A task the user handed over is their request: say that it never ran, where they look (#253).
+    const fromUser = this.pending.filter((item) => item.source === OPERATOR_SOURCE);
+    void recordLifecycle(run, "sauron-cancelled", { pending: this.pending.length, operator: fromUser.length });
+    for (const item of fromUser) {
+      this.results.push(`- From ${item.source} (not started): ${oneLine(item.task, 300)}\n  Result: cancelled while it waited for the worker`);
+    }
+    if (fromUser.length) {
+      const what = fromUser.length === 1 ? "a tell sauron task" : `${fromUser.length} tell sauron tasks`;
+      safeNotify(run, `Sauron cancelled ${what} that had not started: ${fromUser.map((item) => oneLine(item.task, 80)).join("; ")}`, "warning");
+    }
     this.pending.length = 0;
   }
 
